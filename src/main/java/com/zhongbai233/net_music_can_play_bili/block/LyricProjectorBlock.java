@@ -39,7 +39,7 @@ public class LyricProjectorBlock extends Block implements EntityBlock {
     public static final BooleanProperty LINKED = BooleanProperty.create("linked");
     public static final BooleanProperty ACTIVATED = BooleanProperty.create("activated");
     private static final MapCodec<LyricProjectorBlock> CODEC = simpleCodec(LyricProjectorBlock::new);
-    private static final VoxelShape SHAPE = Block.box(2.75, 0, 2.75, 13.25, 5.3, 13.25);
+    private static final VoxelShape SHAPE = Block.box(3, 0, 3, 13, 10.65, 13);
 
     public LyricProjectorBlock(Identifier id) {
         this(BlockBehaviour.Properties.of()

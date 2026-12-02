@@ -3,6 +3,7 @@
   "category": "equipment",
   "key": {
     "A": "minecraft:amethyst_shard",
+    "C": "minecraft:copper_nugget",
     "G": "minecraft:glass_pane",
     "I": "minecraft:gold_ingot",
     "R": "minecraft:redstone"
@@ -10,7 +11,7 @@
   "pattern": [
     "A A",
     "GRG",
-    "I I"
+    "CIC"
   ],
   "result": {
     "id": "net_music_can_play_bili:holographic_glasses"

@@ -16,172 +16,134 @@ public class Eac3AtmosParser {
     // ═══════════════════════════════════════════════════════
 
     /**
-     * 在原始 E-AC-3 帧中扫描 EMDF 块（字节级同步搜索）
+     * 搜索访问单元内任意位偏移处的 EMDF 同步字，返回按字节对齐的完整容器。
+     * 音频数据也可能碰巧包含同步字，候选长度不能用作下次搜索的起点。
      *
-     * @param frame 原始帧字节（448kbps 5.1 时为 1792 字节）
-     * @return 原始 EMDF 块字节数组列表（含 4 字节头部）
+     * @param frame 原始音频访问单元
+     * @return 包含四字节同步头的候选容器
      */
     public static List<byte[]> findEmdfBlocks(byte[] frame) {
         List<byte[]> blocks = new ArrayList<>();
-        int pos = 0;
-        while (pos < frame.length - 4) {
-            if (((frame[pos] & 0xFF) == 0x58) && ((frame[pos + 1] & 0xFF) == 0x38)) {
-                // 读取长度（pos+2 处大端 16 位）
-                int length = ((frame[pos + 2] & 0xFF) << 8) | (frame[pos + 3] & 0xFF);
-                int total = length + 4;
-                if (pos + total <= frame.length) {
-                    byte[] block = new byte[total];
-                    System.arraycopy(frame, pos, block, 0, total);
-                    blocks.add(block);
-                    pos += total;
-                    continue;
+        Eac3BitReader bits = new Eac3BitReader(frame);
+        int window = 0;
+        for (int bit = 0; bit < bits.limit() - 16; bit++) {
+            int next = (frame[bit >>> 3] >>> (7 - (bit & 7))) & 1;
+            window = ((window << 1) | next) & 0xFFFF;
+            if (bit >= 15 && window == 0x5838) {
+                bits.position(bit + 1);
+                int length = bits.read(16);
+                if (length > 0 && length <= bits.remaining() / 8) {
+                    blocks.add(copyBytes(frame, bit - 15, length + 4));
                 }
             }
-            pos++;
         }
         return blocks;
     }
 
-    /**
-     * 从 EMDF 块中提取 JOC 载荷字节
-     * 
-     * @param emdfBlock 原始 EMDF 块字节（含 4 字节头部）
-     * @return JOC 载荷字节，未找到则返回 null
-     */
+    /** 提取 JOC 声音对象重建数据。 */
     public static byte[] extractJocPayload(byte[] emdfBlock) {
-        Eac3BitReader bits = new Eac3BitReader(emdfBlock);
-        try {
-            // 跳过 EMDF 头部
-            bits.skip(16);
-            int length = bits.read(16);
-            int blockEnd = bits.position() + length * 8;
-
-            int version = bits.read(2);
-            if (version == 3)
-                version += bits.variableBits(2);
-            int key = bits.read(3);
-            if (key == 7)
-                key += bits.variableBits(3);
-            if (version != 0 || key != 0)
-                return null;
-
-            // 遍历载荷
-            while (bits.position() < blockEnd) {
-                int pid = bits.read(5);
-                if (pid == 0)
-                    break;
-                if (pid == 0x1F)
-                    pid += bits.variableBits(5);
-
-                boolean hasOffset = bits.readBit();
-                if (hasOffset)
-                    bits.skip(12);
-                if (bits.readBit())
-                    bits.variableBits(11);
-                if (bits.readBit())
-                    bits.variableBits(2);
-                if (bits.readBit())
-                    bits.skip(8);
-                if (!bits.readBit()) {
-                    boolean frameAligned = false;
-                    if (!hasOffset) {
-                        frameAligned = bits.readBit();
-                        if (frameAligned)
-                            bits.skip(2);
-                    }
-                    if (hasOffset || frameAligned)
-                        bits.skip(7);
-                }
-
-                int payloadLen = bits.variableBits(8);
-                int payloadStart = bits.position();
-                int payloadEnd = payloadStart + payloadLen * 8;
-
-                if (pid == 14) {
-                    return readBitsAsBytes(emdfBlock, payloadStart, payloadLen * 8);
-                }
-
-                bits.position(Math.min(payloadEnd, blockEnd));
-            }
-        } catch (IndexOutOfBoundsException ignored) {
-        }
-        return null;
+        return extractPayload(emdfBlock, 14);
     }
 
-    /**
-     * 从 EMDF 块中提取 OAMD 载荷字节
-     * 
-     * @return OAMD 载荷字节，未找到则返回 null
-     */
+    /** 提取 OAMD 对象位置元数据。 */
     public static byte[] extractOamdPayload(byte[] emdfBlock) {
-        Eac3BitReader bits = new Eac3BitReader(emdfBlock);
-        try {
-            bits.skip(16);
-            int length = bits.read(16);
-            int blockEnd = bits.position() + length * 8;
-            int version = bits.read(2);
-            if (version == 3)
-                version += bits.variableBits(2);
-            int key = bits.read(3);
-            if (key == 7)
-                key += bits.variableBits(3);
-            if (version != 0 || key != 0)
-                return null;
-
-            while (bits.position() < blockEnd) {
-                int pid = bits.read(5);
-                if (pid == 0)
-                    break;
-                if (pid == 0x1F)
-                    pid += bits.variableBits(5);
-                boolean hasOffset = bits.readBit();
-                if (hasOffset)
-                    bits.skip(12);
-                if (bits.readBit())
-                    bits.variableBits(11);
-                if (bits.readBit())
-                    bits.variableBits(2);
-                if (bits.readBit())
-                    bits.skip(8);
-                if (!bits.readBit()) {
-                    boolean frameAligned = false;
-                    if (!hasOffset) {
-                        frameAligned = bits.readBit();
-                        if (frameAligned)
-                            bits.skip(2);
-                    }
-                    if (hasOffset || frameAligned)
-                        bits.skip(7);
-                }
-                int plen = bits.variableBits(8);
-                int ps = bits.position();
-                int pe = ps + plen * 8;
-                if (pid == 11) { // OAMD
-                    return readBitsAsBytes(emdfBlock, ps, plen * 8);
-                }
-                bits.position(Math.min(pe, blockEnd));
-            }
-        } catch (IndexOutOfBoundsException ignored) {
-        }
-        return null;
+        return extractPayload(emdfBlock, 11);
     }
 
-    /** 从字节数组中读取位到新字节数组 */
-    private static byte[] readBitsAsBytes(byte[] data, int bitPos, int bitCount) {
-        if (bitCount <= 0)
-            return new byte[0];
-        int byteLen = (bitCount + 7) / 8;
-        byte[] result = new byte[byteLen];
-        for (int i = 0; i < bitCount; i++) {
-            int srcByte = data[(bitPos + i) >> 3] & 0xFF;
-            int bit = (srcByte >> (7 - ((bitPos + i) & 7))) & 1;
-            int dstIdx = i >> 3;
-            result[dstIdx] = (byte) ((result[dstIdx] << 1) | bit);
+    /** 按 EMDF 声明的容器和载荷边界遍历，避免把音频中的偶然同步字当作有效数据。 */
+    private static byte[] extractPayload(byte[] block, int wantedId) {
+        Eac3BitReader bits = new Eac3BitReader(block);
+        try {
+            if (bits.read(16) != 0x5838) {
+                return null;
+            }
+            int end = 32 + bits.read(16) * 8;
+            if (end > bits.limit() || bits.read(2) != 0 || bits.read(3) != 0) {
+                return null;
+            }
+            int payloadStart = -1;
+            int payloadSize = 0;
+            int id;
+            while ((id = bits.read(5)) != 0) {
+                if (id == 31) {
+                    id += bits.variableBits(5);
+                }
+                skipPayloadConfig(bits);
+                int size = bits.variableBits(8);
+                if (bits.position() > end || size > (end - bits.position()) / 8) {
+                    return null;
+                }
+                if (id == wantedId && payloadStart < 0) {
+                    payloadStart = bits.position();
+                    payloadSize = size;
+                }
+                bits.skip(size * 8);
+            }
+            // ETSI TS 102 366 附录 H：结束标记后是保护字段和最多七位零填充。
+            int primary = bits.read(2);
+            int secondary = bits.read(2);
+            if (payloadStart < 0 || primary == 0) {
+                return null;
+            }
+            bits.skip(protectionBits(primary) + protectionBits(secondary));
+            int padding = end - bits.position();
+            if (padding < 0 || padding > 7 || bits.read(padding) != 0) {
+                return null;
+            }
+            return copyBytes(block, payloadStart, payloadSize);
+        } catch (IndexOutOfBoundsException ignored) {
+            return null;
         }
-        // 若末字节不完整则移位
-        int remaining = bitCount & 7;
-        if (remaining != 0) {
-            result[byteLen - 1] <<= (8 - remaining);
+    }
+
+    /** 跳过当前载荷的时间偏移、持续时间、编组及转码控制信息。 */
+    private static void skipPayloadConfig(Eac3BitReader bits) {
+        boolean hasOffset = bits.readBit();
+        if (hasOffset) {
+            bits.skip(12);
+        }
+        if (bits.readBit()) {
+            bits.variableBits(11);
+        }
+        if (bits.readBit()) {
+            bits.variableBits(2);
+        }
+        if (bits.readBit()) {
+            bits.skip(8);
+        }
+        if (!bits.readBit()) {
+            boolean frameAligned = !hasOffset && bits.readBit();
+            if (frameAligned) {
+                bits.skip(2);
+            }
+            if (hasOffset || frameAligned) {
+                bits.skip(7);
+            }
+        }
+    }
+
+    /** 将保护长度编码还原为实际位数。 */
+    private static int protectionBits(int code) {
+        return switch (code) {
+            case 1 -> 8;
+            case 2 -> 32;
+            case 3 -> 128;
+            default -> 0;
+        };
+    }
+
+    /** 从任意位偏移复制指定数量的完整字节。 */
+    private static byte[] copyBytes(byte[] data, int bitOffset, int length) {
+        int offset = bitOffset >>> 3;
+        int shift = bitOffset & 7;
+        byte[] result = new byte[length];
+        if (shift == 0) {
+            System.arraycopy(data, offset, result, 0, length);
+        } else {
+            for (int i = 0; i < length; i++) {
+                result[i] = (byte) ((data[offset + i] << shift)
+                        | ((data[offset + i + 1] & 0xFF) >>> (8 - shift)));
+            }
         }
         return result;
     }

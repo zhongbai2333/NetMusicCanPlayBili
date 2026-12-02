@@ -206,7 +206,8 @@ public final class MP4ItemScreenRenderer {
         poseStack.mulPose(Axis.XP.rotationDegrees(hoverY * HOVER_TILT_DEGREES * MP4FocusState.progress(1.0F)));
         poseStack.mulPose(Axis.YP.rotationDegrees(hoverX * HOVER_TILT_DEGREES * MP4FocusState.progress(1.0F)));
         poseStack.translate(-pivotX, -pivotY, 0.0F);
-        HandheldDeviceModel.MP4.submit(player, stack, poseStack, collector, light, halfHeight * 2, SCREEN_FACE_Z_OFFSET);
+        HandheldDeviceModel.MP4.submit(player, stack, poseStack, collector, light,
+                halfWidth * 2, halfHeight * 2, SCREEN_FACE_Z_OFFSET - 0.004F);
         publishProjectedQuad(poseStack.last().pose(), bx0, by0, bx1, by1, screenTextureZ, guiTexture.renderedLandscape());
         collector.submitCustomGeometry(poseStack, RenderTypes.itemCutout(bodyTextureId),
                 (pose, buffer) -> emitSolidQuad(buffer, pose, bx0, by0, SCREEN_FACE_Z_OFFSET, bx0, by1,

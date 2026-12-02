@@ -1,14 +1,22 @@
 package com.zhongbai233.net_music_can_play_bili.media.audio;
 
 import com.mojang.logging.LogUtils;
+import com.zhongbai233.net_music_can_play_bili.client.audio.SpeakerReflection;
+import com.zhongbai233.net_music_can_play_bili.client.audio.SpeakerReflectionSend;
+import com.zhongbai233.net_music_can_play_bili.client.audio.SpeakerReflectionKey;
+import com.zhongbai233.net_music_can_play_bili.client.audio.SpeakerDiffraction;
+import com.zhongbai233.net_music_can_play_bili.client.audio.SpeakerTransmission;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
 import org.slf4j.Logger;
 
 import org.lwjgl.BufferUtils;
+import org.lwjgl.openal.AL;
 import org.lwjgl.openal.AL10;
 import org.lwjgl.openal.AL11;
 import org.lwjgl.openal.ALC10;
 import org.lwjgl.openal.EXTFloat32;
+import org.lwjgl.openal.EXTEfx;
 import org.lwjgl.openal.SOFTHRTF;
 import org.lwjgl.openal.SOFTSourceSpatialize;
 import org.lwjgl.system.MemoryUtil;
@@ -16,6 +24,11 @@ import com.zhongbai233.net_music_can_play_bili.util.diagnostics.MemoryResourceTr
 import com.zhongbai233.net_music_can_play_bili.util.diagnostics.MemoryResourceTracker.Category;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
@@ -45,6 +58,18 @@ public class OpenALSpatialAudio {
     private ArrayDeque<float[]>[] objPending;
     private float[] bedGains;
     private float[] objectGains;
+    /** 上次写入各原生声源的世界坐标，转头时 OpenAL 自行更新听者朝向。 */
+    private float[] sourcePositions;
+    private float speakerHighGain = 1, speakerDirectGain = 1;
+    private SpeakerReverbBus roomBus, doorwayBus;
+    private long roomTailUntil;
+    private boolean speakerFilterUnavailable;
+    private int speakerFilter;
+    private long speakerFilterContext;
+    private SpeakerPcmShelf speakerPcmShelf;
+    private SpeakerPropagationDelay propagationDelay;
+    private boolean speakerInputComplete;
+    private int queuedPropagationTail;
     private ByteBuffer uploadScratch;
     private final float[] lastFrontToMachine = new float[] { 0f, 0f, 1f };
     private boolean useFloat32;
@@ -64,6 +89,15 @@ public class OpenALSpatialAudio {
     private final java.util.Map<Integer, Long> sourceMediaBaseSamples = new java.util.HashMap<>();
     /** Desired Minecraft pause state for the native sources owned by this renderer. */
     private boolean paused;
+    private volatile SpeakerSampleHistory speakerHistory;
+    private List<SpeakerReflection> reflectionPaths = List.of();
+    private SpeakerDiffraction diffractionPath;
+    private SpeakerReflectionVoice<SpeakerDiffraction> diffractionVoice;
+    private final List<SpeakerReflectionVoice<SpeakerReflection>> reflectionVoices = new ArrayList<>(SpeakerReflection.MAX_PER_SPEAKER);
+    private float reflectionGain;
+    private final Map<SpeakerReflectionKey, SpeakerReflectionGroup> reflectionGroups = new HashMap<>();
+    private final List<SpeakerReflection> sharedPlaying = new ArrayList<>();
+    private long sharedOffset;
 
     public OpenALSpatialAudio() {
     }
@@ -90,6 +124,8 @@ public class OpenALSpatialAudio {
             this.actualSampleRate = sampleRate;
             this.numBeds = Math.max(0, numBedChannels);
             this.numObjects = Math.max(0, numDynamicObjects);
+            sourcePositions = new float[3 * (numBeds + numObjects)];
+            Arrays.fill(sourcePositions, Float.NaN);
             this.deviceLost = false;
             this.mediaConsumedBuffers = 0L;
             this.primaryQueuedMediaFlags = new ArrayDeque<>(NUM_BUFFERS * 2);
@@ -213,16 +249,243 @@ public class OpenALSpatialAudio {
         if (!MinecraftOpenAlContext.ensure("pumpQueuedAudio"))
             return;
         for (int ch = 0; ch < numBeds; ch++) {
-            pumpSource(bedSources[ch], bedPending[ch], 1.0f);
+            pumpSource(bedSources[ch], bedPending[ch], 1.0f, 0);
         }
         for (int obj = 0; obj < numObjects; obj++) {
-            pumpSource(objectSources[obj], objPending[obj], 1.0f);
+            pumpSource(objectSources[obj], objPending[obj], 1.0f, 0);
         }
+        if (!deviceLost && !paused && (roomBus != null || doorwayBus != null) && AL10.alGetSourcei(primarySource(), AL10.AL_SOURCE_STATE) == AL10.AL_PLAYING)
+            roomTailUntil = System.nanoTime() + Math.max(roomBus == null ? 0 : roomBus.tailNanos(),
+                    doorwayBus == null ? 0 : doorwayBus.tailNanos());
+        if (!deviceLost && !paused && speakerHistory != null && speakerHistory.end() >= 0) pumpReflections();
+    }
+
+    /** 在本次上传之前确定听音距离。虚拟音源和直接佩戴的耳机使用原来的输出时间线。 */
+    public synchronized void setSpeakerFlight(boolean audible, int flightMicros, int compensationMicros, boolean inputComplete) {
+        speakerInputComplete = inputComplete;
+        if (!audible) {
+            propagationDelay = null;
+            return;
+        }
+        if (propagationDelay == null) propagationDelay = new SpeakerPropagationDelay(actualSampleRate, SAMPLES_PER_BUFFER);
+        propagationDelay.setMicros(flightMicros, compensationMicros);
+    }
+
+    /** 仅由实体音箱登记。在干声进入原生队列后才记录它对应的媒体时间。 */
+    public synchronized void setSpeakerReflections(boolean enabled, List<SpeakerReflection> paths, float baseGain) {
+        setSpeakerPropagation(enabled, paths, null, baseGain);
+    }
+
+    /** 复用主媒体样本时钟处理墙面反射与远距离地形绕射。 */
+    public synchronized void setSpeakerPropagation(boolean enabled, List<SpeakerReflection> paths, SpeakerDiffraction detour, float baseGain) {
+        sharedPlaying.clear();
+        if (!initialized || deviceLost || numBeds != 1 || numObjects != 0 || (!enabled && detour == null)) {
+            if (speakerHistory != null) resetReflections();
+            return;
+        }
+        if (speakerHistory == null) speakerHistory = new SpeakerSampleHistory(NUM_BUFFERS * SAMPLES_PER_BUFFER, actualSampleRate);
+        reflectionPaths = paths;
+        diffractionPath = detour;
+        reflectionGain = baseGain;
+    }
+
+    /** 浮点设备可保留多路湿声相加后的峰值；整数设备沿用分立声源。 */
+    public boolean canMixSpeakerReflections(int rate) {
+        return initialized && !deviceLost && useFloat32 && rate == actualSampleRate;
+    }
+
+    /** 每箱只取一次媒体编号；同一节目原生声源跨后台处理量子取样时以共同媒体时间为准。 */
+    public synchronized void stageSpeakerReflections(OpenALSpatialAudio speaker, List<SpeakerReflectionSend> sends) {
+        synchronized (speaker) {
+            SpeakerSampleHistory history = speaker.speakerHistory;
+            if (!canMixSpeakerReflections(speaker.actualSampleRate) || paused
+                    || !speaker.usesReflectionHistory(history) || history.end() < 0) return;
+            // 节目结束后，主时钟会停在片尾，音箱仍要把正在空中传播的尾音送到原来的媒体位置。
+            if (!speaker.speakerInputComplete || !isMediaDrained()) {
+                long offset = speaker.nativePlaybackSample() - nativePlaybackSample();
+                speaker.sharedOffset = Math.abs(offset) <= SAMPLES_PER_BUFFER ? 0 : offset;
+            }
+            for (var send : sends) {
+                var group = reflectionGroups.computeIfAbsent(send.direction(), ignored -> new SpeakerReflectionGroup(actualSampleRate));
+                group.stage(speaker, history, send, Math.clamp(speaker.reflectionGain, 0, 1), speaker.sharedOffset);
+            }
+        }
+    }
+
+    /** 所有音箱的干声上传后再统一混合，先遍历的箱体也能读到本帧其他箱体的样本。 */
+    public synchronized void finishSpeakerReflections() {
+        if (reflectionGroups.isEmpty()) return;
+        if (!initialized || deviceLost || paused || !MinecraftOpenAlContext.ensure("speaker direction mix")) {
+            clearReflectionGroups();
+            return;
+        }
+        long sample = nativePlaybackSample();
+        boolean playing = AL10.alGetSourcei(primarySource(), AL10.AL_SOURCE_STATE) == AL10.AL_PLAYING;
+        reflectionGroups.values().removeIf(group -> {
+            if (group.pump(this, sample, playing)) return false;
+            group.close();
+            return true;
+        });
+    }
+
+    /** 命令调低名额时同步回收已有的原生方向声源。 */
+    public static void applyReflectionBudget() {
+        SpeakerReflectionVoice.enforceBudget();
+    }
+
+    /** 已经取得原生声源、正在输出的反射方向数。 */
+    public synchronized int playingReflectionDirections() {
+        int count = 0;
+        for (var group : reflectionGroups.values()) if (group.audible()) count++;
+        for (var voice : reflectionVoices) if (voice.audible()) count++;
+        return count;
+    }
+
+    private void clearReflectionGroups() {
+        reflectionGroups.values().forEach(SpeakerReflectionGroup::close);
+        reflectionGroups.clear();
+    }
+
+    synchronized boolean usesReflectionHistory(SpeakerSampleHistory history) {
+        return history != null && history == speakerHistory && initialized && !paused && !deviceLost && reflectionGain > 0;
+    }
+
+    long reflectionSampleOffset() {
+        return sharedOffset;
+    }
+
+    synchronized void markSharedReflection(SpeakerReflection path) {
+        sharedPlaying.add(path);
+    }
+
+    /** 返回已获原生声源并已开始播放的路径，供游戏内射线调试绘制。 */
+    public synchronized List<SpeakerReflection> playingReflections() {
+        var paths = new ArrayList<>(sharedPlaying);
+        for (var voice : reflectionVoices) if (voice.audible()) paths.add(voice.path());
+        return paths;
+    }
+
+    /** 包含共用方向的各个输入，不为性能监控复制调试用的路径列表。 */
+    public synchronized int playingPathCount() {
+        int count = sharedPlaying.size() + (hasPlayingDiffraction() ? 1 : 0);
+        for (var voice : reflectionVoices) if (voice.audible()) count++;
+        return count;
+    }
+
+    public synchronized boolean hasPlayingDiffraction() {
+        return diffractionVoice != null && diffractionVoice.audible();
+    }
+
+    public synchronized boolean hasPlayingReflection() {
+        if (queuedPropagationTail > 0 || propagationDelay != null && (propagationDelay.hasTail()
+                || speakerInputComplete && !isMediaDrained())) return true;
+        if (!sharedPlaying.isEmpty() || hasPlayingDiffraction() || (roomBus != null || doorwayBus != null) && System.nanoTime() < roomTailUntil) return true;
+        for (var voice : reflectionVoices) if (voice.audible()) return true;
+        return false;
+    }
+
+    private void pumpReflections() {
+        if (reflectionPaths.isEmpty() && reflectionVoices.isEmpty() && diffractionPath == null && diffractionVoice == null) return;
+        boolean dryPlaying = AL10.alGetSourcei(primarySource(), AL10.AL_SOURCE_STATE) == AL10.AL_PLAYING;
+        if (diffractionVoice != null && diffractionVoice.closed()) diffractionVoice = null;
+        if (diffractionPath != null) {
+            if (diffractionVoice != null) diffractionVoice.move(diffractionPath);
+            else if (dryPlaying) diffractionVoice = SpeakerReflectionVoice.acquire(this, diffractionPath, actualSampleRate);
+        }
+        if (diffractionVoice != null && !diffractionVoice.pump(speakerHistory, reflectionGain, diffractionPath != null, dryPlaying)) {
+            SpeakerReflectionVoice.release(diffractionVoice);
+            diffractionVoice = null;
+        }
+        reflectionVoices.removeIf(SpeakerReflectionVoice::closed);
+        for (var path : reflectionPaths) {
+            var existing = reflectionVoices.stream().filter(voice -> voice.path().sameRoute(path)).findFirst();
+            if (existing.isPresent()) existing.get().move(path);
+            else if (dryPlaying && reflectionVoices.size() < SpeakerReflection.MAX_PER_SPEAKER) {
+                var voice = SpeakerReflectionVoice.acquire(this, path, actualSampleRate);
+                if (voice != null) reflectionVoices.add(voice);
+            }
+        }
+        reflectionVoices.removeIf(voice -> {
+            boolean wanted = reflectionPaths.stream().anyMatch(voice.path()::sameRoute);
+            if (voice.pump(speakerHistory, reflectionGain, wanted, dryPlaying)) return false;
+            SpeakerReflectionVoice.release(voice);
+            return true;
+        });
+    }
+
+    /** 设备可在两次更新间播放多块。播放时钟和反射音源共同读取此原生采样位置。 */
+    long nativePlaybackSample() {
+        int source = primarySource();
+        long base = sourceMediaBaseSamples.getOrDefault(source, 0L);
+        if (AL10.alGetSourcei(source, AL10.AL_SOURCE_STATE) == AL10.AL_STOPPED)
+            return base + (long) AL10.alGetSourcei(source, AL10.AL_BUFFERS_PROCESSED) * SAMPLES_PER_BUFFER;
+        return base + AL10.alGetSourcei(source, AL11.AL_SAMPLE_OFFSET);
+    }
+
+    /** 返回下一块输入的媒体采样编号，包含已提交给原生设备和仍在等待上传的真实音频。 */
+    public synchronized long submittedMediaEnd() {
+        if (!initialized || bedPending.length == 0) return mediaConsumedBuffers * SAMPLES_PER_BUFFER;
+        long queued = (long) primaryQueuedMediaFlags.size() - queuedPropagationTail + bedPending[0].size();
+        return (mediaConsumedBuffers + queued) * SAMPLES_PER_BUFFER;
+    }
+
+    /** 查询主输出已经播放到的采样编号，供中途接入的音箱确定首块的播放时机。 */
+    public synchronized long speakerPlaybackSample() {
+        if (!initialized || deviceLost || primarySource() == 0 || !MinecraftOpenAlContext.ensure("speakerPlaybackSample")) return -1;
+        return nativePlaybackSample();
+    }
+
+    /** 仅用于尚未起播的单声道音箱。等共享时钟到达首块，再从对应采样起播，过期整块直接跳过。 */
+    public synchronized boolean startSpeakerAt(long mediaSample) {
+        if (!initialized || numBeds != 1 || numObjects != 0 || deviceLost || paused
+                || !MinecraftOpenAlContext.ensure("startSpeakerAt")) return false;
+        var pending = bedPending[0];
+        int source = bedSources[0];
+        long delta = mediaSample - sourceMediaBaseSamples.get(source);
+        if (delta < 0 || pending.isEmpty()) return false;
+        int skipped = (int) Math.min(delta / SAMPLES_PER_BUFFER, pending.size());
+        for (int i = 0; i < skipped; i++) pending.removeFirst();
+        mediaConsumedBuffers += skipped;
+        sourceMediaBaseSamples.put(source, mediaConsumedBuffers * SAMPLES_PER_BUFFER);
+        if (pending.isEmpty()) return false;
+        pumpSource(source, pending, 1f, (int) (delta % SAMPLES_PER_BUFFER));
+        // 从块的最后一帧启动时，设备可能已把它播完。交给原生队列后由普通播放循环接手。
+        return !deviceLost && !primaryQueuedMediaFlags.isEmpty();
+    }
+
+    private void releaseReflectionVoices() {
+        if (diffractionVoice != null) {
+            SpeakerReflectionVoice.release(diffractionVoice);
+            diffractionVoice = null;
+        }
+        reflectionVoices.forEach(SpeakerReflectionVoice::release);
+        reflectionVoices.clear();
+    }
+
+    private void resetSpeakerFlight() {
+        propagationDelay = null;
+        speakerInputComplete = false;
+        queuedPropagationTail = 0;
+    }
+
+    private void resetReflections() {
+        clearReflectionGroups();
+        sharedPlaying.clear();
+        releaseReflectionVoices();
+        speakerHistory = null;
+        diffractionPath = null;
+        reflectionPaths = List.of();
     }
 
     /** Pause/unpause every native source without discarding queued media or timeline state. */
     public synchronized void setPaused(boolean paused) {
         this.paused = paused;
+        if (paused) {
+            clearReflectionGroups();
+            sharedPlaying.clear();
+            releaseReflectionVoices();
+            detachRoom();
+        }
         if (!initialized || deviceLost || !MinecraftOpenAlContext.ensure(paused ? "pause" : "resume")) {
             return;
         }
@@ -247,38 +510,130 @@ public class OpenALSpatialAudio {
             float[] pos = (bedPositions != null && ch < bedPositions.length)
                     ? bedPositions[ch]
                     : ZERO_LOCAL_POSITION;
-            updateWorldSourcePosition(bedSources[ch], listenerPos, front, pos);
+            updateWorldSourcePosition(bedSources[ch], ch, listenerPos, front, pos);
         }
 
         for (int obj = 0; obj < numObjects; obj++) {
             float[] pos = (objectPositions != null && obj < objectPositions.length)
                     ? objectPositions[obj]
                     : ZERO_LOCAL_POSITION;
-            updateWorldSourcePosition(objectSources[obj], listenerPos, front, pos);
+            updateWorldSourcePosition(objectSources[obj], numBeds + obj, listenerPos, front, pos);
         }
+    }
+
+    /** 保留真实音箱或绕射棱相对听者的方位和俯仰，音量沿用游戏内的距离计算。 */
+    public synchronized void setSpeakerArrivalDirection(Vec3 edge, float[] listener) {
+        if (!initialized || deviceLost || numBeds != 1 || !MinecraftOpenAlContext.ensure("speaker arrival")) return;
+        var ear = new Vec3(listener[0], listener[1], listener[2]);
+        var position = ear.add(edge.subtract(ear).normalize());
+        setSourcePosition(bedSources[0], 0, (float) position.x, (float) position.y, (float) position.z);
     }
 
     /** 设置指定 bed 声道的增益 */
     public synchronized void setBedGain(int channel, float gain) {
         if (initialized && !deviceLost && channel >= 0 && bedSources != null && channel < bedSources.length) {
-            if (!MinecraftOpenAlContext.ensure("setBedGain"))
-                return;
             float clamped = clampGain(gain);
-            if (bedGains != null && channel < bedGains.length)
-                bedGains[channel] = clamped;
+            if (bedGains[channel] == clamped || !MinecraftOpenAlContext.ensure("setBedGain")) return;
             AL10.alSourcef(bedSources[channel], AL10.AL_GAIN, clamped);
+            bedGains[channel] = clamped;
         }
+    }
+
+    /**
+     * 给直达和晚期混响分别分配振幅。原生声源承载两路中的较大值，两条滤波路径各取所需的比例。
+     * @param baseGain 含距离、区域、座位校准和玩家音量的振幅
+     * @param direct 直达路径的透射振幅与高频响应
+     * @param bus 听者所在房间的共享效果槽，关闭混响时传空
+     * @param roomRatio 已计入遮挡和距离补偿的混响发送比例，可大于一
+     */
+    public synchronized void setSpeakerMix(float baseGain, SpeakerTransmission direct, SpeakerReverbBus bus, float roomRatio) {
+        setSpeakerMix(baseGain, direct, bus, roomRatio, null, 0);
+    }
+
+    /** 一台单声道音源分别向本地与相邻房间发送，并在效果槽不可用时维持直达电平。 */
+    public synchronized void setSpeakerMix(float baseGain, SpeakerTransmission direct, SpeakerReverbBus local,
+            float roomRatio, SpeakerReverbBus doorway, float doorwayRatio) {
+        if (!initialized || deviceLost || numBeds != 1 || numObjects != 0) return;
+        float dry = clampGain(baseGain * direct.gain());
+        float wet = local == null ? 0 : clampGain(baseGain * roomRatio);
+        float door = doorway == null ? 0 : clampGain(baseGain * doorwayRatio);
+        float carrier = Math.max(dry, Math.max(wet, door));
+        roomBus = bindRoom(roomBus, local, wet, carrier);
+        doorwayBus = bindRoom(doorwayBus, doorway, door, carrier);
+        boolean hasSend = roomBus != null || doorwayBus != null;
+        setSpeakerFilter(hasSend ? dry / carrier : 1, direct.highGain());
+        if (speakerFilterUnavailable || !hasSend) detachRoom();
+        setBedGain(0, roomBus == null && doorwayBus == null ? dry : carrier);
+    }
+
+    private SpeakerReverbBus bindRoom(SpeakerReverbBus previous, SpeakerReverbBus desired, float gain, float carrier) {
+        if (previous != null && previous != desired) previous.detach(this);
+        if (desired != null && !speakerFilterUnavailable && gain > 0 && !paused
+                && desired.bind(this, bedSources[0], gain / carrier)) return desired;
+        if (previous != null && previous == desired) previous.detach(this);
+        return null;
+    }
+
+    private void detachRoom() {
+        if (roomBus != null) roomBus.detach(this);
+        if (doorwayBus != null) doorwayBus.detach(this);
+        roomBus = doorwayBus = null;
+        roomTailUntil = 0;
+    }
+
+    /** 在实体音箱的单声道输出上修改直达声高频，立即作用于已经排队的 PCM。 */
+    public synchronized void setSpeakerHighFrequencyGain(float highGain) {
+        setSpeakerFilter(1, highGain);
+    }
+
+    private void setSpeakerFilter(float gain, float highGain) {
+        float requestedGain = Math.round(Math.clamp(gain, 0F, 1F) * 512) / 512F;
+        float requested = Math.round(Math.clamp(highGain, 0F, 1F) * 128) / 128F;
+        if (!initialized || deviceLost || numBeds != 1 || numObjects != 0) return;
+        if (speakerFilterUnavailable) {
+            speakerHighGain = requested;
+            return;
+        }
+        if ((speakerHighGain == requested && speakerDirectGain == requestedGain)
+                || !MinecraftOpenAlContext.ensure("speaker filter")) return;
+        if (!AL.getCapabilities().ALC_EXT_EFX) {
+            speakerFilterUnavailable = true;
+            speakerHighGain = requested;
+            return;
+        }
+        clearAlErrors();
+        int binding = EXTEfx.AL_FILTER_NULL;
+        if (requested < 1 || requestedGain < 1) {
+            if (speakerFilter == EXTEfx.AL_FILTER_NULL) {
+                speakerFilter = EXTEfx.alGenFilters();
+                if (speakerFilter != EXTEfx.AL_FILTER_NULL) {
+                    speakerFilterContext = ALC10.alcGetCurrentContext();
+                    EXTEfx.alFilteri(speakerFilter, EXTEfx.AL_FILTER_TYPE, EXTEfx.AL_FILTER_LOWPASS);
+                }
+            }
+            binding = speakerFilter;
+            if (binding != EXTEfx.AL_FILTER_NULL) {
+                EXTEfx.alFilterf(binding, EXTEfx.AL_LOWPASS_GAIN, requestedGain);
+                EXTEfx.alFilterf(binding, EXTEfx.AL_LOWPASS_GAINHF, requested);
+            }
+        }
+        // EFX 在绑定时复制参数；听者移动时复用本音箱的滤波器。
+        AL10.alSourcei(bedSources[0], EXTEfx.AL_DIRECT_FILTER, binding);
+        if (AL10.alGetError() != AL10.AL_NO_ERROR || (requested < 1 || requestedGain < 1) && binding == EXTEfx.AL_FILTER_NULL) {
+            AL10.alSourcei(bedSources[0], EXTEfx.AL_DIRECT_FILTER, EXTEfx.AL_FILTER_NULL);
+            speakerFilterUnavailable = true;
+        }
+        speakerHighGain = requested;
+        speakerDirectGain = requestedGain;
     }
 
     /** 设置指定对象的增益 */
     public synchronized void setObjectGain(int obj, float gain) {
         if (initialized && !deviceLost && obj >= 0 && objectSources != null && obj < objectSources.length) {
-            if (!MinecraftOpenAlContext.ensure("setObjectGain"))
-                return;
             float clamped = clampGain(gain);
-            if (objectGains != null && obj < objectGains.length)
-                objectGains[obj] = clamped;
+            if (objectGains[obj] == clamped || !MinecraftOpenAlContext.ensure("setObjectGain")) return;
             AL10.alSourcef(objectSources[obj], AL10.AL_GAIN, clamped);
+            objectGains[obj] = clamped;
         }
     }
 
@@ -327,6 +682,10 @@ public class OpenALSpatialAudio {
         int offset = AL10.alGetSourcei(primary, AL11.AL_SAMPLE_OFFSET);
         if (checkDeviceLost("catchUpStartedMedia:offset") || offset <= 0
                 || AL10.alGetSourcei(primary, AL10.AL_SOURCE_STATE) != AL10.AL_PLAYING) return false;
+        if (targetMediaSamples > sourceMediaBaseSamples.getOrDefault(primary, 0L) + offset) {
+            detachRoom();
+            resetReflections();
+        }
         catchUpSourceGroup(bedSources, targetMediaSamples);
         catchUpSourceGroup(objectSources, targetMediaSamples);
         return !deviceLost;
@@ -357,20 +716,14 @@ public class OpenALSpatialAudio {
         if (source == 0) {
             return baseSamples;
         }
-        int byteOffset;
-        try {
-            byteOffset = AL10.alGetSourcei(source, AL11.AL_BYTE_OFFSET);
-        } catch (Throwable ignored) {
-            return baseSamples;
-        }
-        if (checkDeviceLost("getConsumedSamples:alGetSourcei")) {
-            return baseSamples;
-        }
         if (primaryQueuedMediaFlags == null || !Boolean.TRUE.equals(primaryQueuedMediaFlags.peekFirst())) {
             return baseSamples;
         }
-        long sampleOffset = Math.max(0L, byteOffset / Math.max(1, bytesPerSample));
-        return baseSamples + Math.min(SAMPLES_PER_BUFFER - 1L, sampleOffset);
+        // 设备可在两次游戏更新之间读完多块；停止状态也要计入已经播完、尚待回收的块。
+        long sample = nativePlaybackSample();
+        if (queuedPropagationTail > 0) sample = Math.min(sample, baseSamples
+                + (long) (primaryQueuedMediaFlags.size() - queuedPropagationTail) * SAMPLES_PER_BUFFER);
+        return checkDeviceLost("getConsumedSamples") ? baseSamples : Math.max(baseSamples, sample);
     }
 
     /**
@@ -422,7 +775,11 @@ public class OpenALSpatialAudio {
      * @return flush 后 primary source 已真实消费的媒体 sample 数
      */
     public synchronized long flushQueuedAudio() {
+        speakerPcmShelf = null;
+        detachRoom();
+        resetReflections();
         long consumedSamples = getConsumedSamples();
+        resetSpeakerFlight();
         if (!initialized || deviceLost || !MinecraftOpenAlContext.ensure("flushQueuedAudio")) {
             return consumedSamples;
         }
@@ -430,11 +787,11 @@ public class OpenALSpatialAudio {
         clearPendingQueues(objPending);
         flushSourceGroup(bedSources, bedBuffers);
         flushSourceGroup(objectSources, objBuffers);
+        mediaConsumedBuffers = consumedSamples / SAMPLES_PER_BUFFER;
         sourceMediaBaseSamples.replaceAll((source, ignored) -> mediaConsumedBuffers * (long) SAMPLES_PER_BUFFER);
         if (primaryQueuedMediaFlags != null) {
             primaryQueuedMediaFlags.clear();
-                queuedMediaFlags.clear();
-
+            queuedMediaFlags.clear();
         }
         return consumedSamples;
     }
@@ -459,6 +816,10 @@ public class OpenALSpatialAudio {
      * 先把旧音频从实际输出端硬切掉，再异步释放 native 资源。
      */
     public synchronized void hardStopOutput() {
+        resetSpeakerFlight();
+        speakerPcmShelf = null;
+        detachRoom();
+        resetReflections();
         if (!initialized || deviceLost || !MinecraftOpenAlContext.ensure("hardStopOutput")) {
             return;
         }
@@ -466,6 +827,8 @@ public class OpenALSpatialAudio {
         clearPendingQueues(objPending);
         stopAndClearSourceGroup(bedSources);
         stopAndClearSourceGroup(objectSources);
+        Arrays.fill(bedGains, Float.NaN);
+        Arrays.fill(objectGains, Float.NaN);
         if (primaryQueuedMediaFlags != null) {
             primaryQueuedMediaFlags.clear();
                 queuedMediaFlags.clear();
@@ -474,11 +837,16 @@ public class OpenALSpatialAudio {
     }
 
     public synchronized void cleanup() {
+        resetSpeakerFlight();
+        detachRoom();
+        resetReflections();
         initialized = false;
         int[] bedSourcesToDelete = bedSources;
         int[] objectSourcesToDelete = objectSources;
         int[][] bedBuffersToDelete = bedBuffers;
         int[][] objBuffersToDelete = objBuffers;
+        int filterToDelete = speakerFilter;
+        long filterContext = speakerFilterContext;
         ByteBuffer uploadScratchToFree = uploadScratch;
         clearLocalReferences();
         if (uploadScratchToFree != null) {
@@ -486,7 +854,7 @@ public class OpenALSpatialAudio {
             MemoryUtil.memFree(uploadScratchToFree);
         }
         OpenALNativeDeleteQueue.enqueue(bedSourcesToDelete, objectSourcesToDelete,
-                bedBuffersToDelete, objBuffersToDelete);
+                bedBuffersToDelete, objBuffersToDelete, filterToDelete, filterContext);
     }
 
     public static int pendingNativeDeleteBatches() {
@@ -515,6 +883,12 @@ public class OpenALSpatialAudio {
         objPending = null;
         bedGains = null;
         objectGains = null;
+        sourcePositions = null;
+        speakerHighGain = speakerDirectGain = 1;
+        speakerFilterUnavailable = false;
+        speakerFilter = 0;
+        speakerFilterContext = 0;
+        speakerPcmShelf = null;
         uploadScratch = null;
         deviceLost = false;
         primaryQueuedMediaFlags = null;
@@ -561,26 +935,16 @@ public class OpenALSpatialAudio {
             ArrayDeque<Integer> available = new ArrayDeque<>(NUM_BUFFERS);
             availableBuffers.put(sources[i], available);
             sourceMediaBaseSamples.put(sources[i], 0L);
-            for (int b = 0; b < NUM_BUFFERS; b++) {
-                buffers[i][b] = genBuffer(label, i, b);
-                if (buffers[i][b] == 0) {
-                    cleanup();
-                    return false;
-                }
+            // 首次排队前 pumpSource 会写入 PCM。一次分配全部空名额即可。
+            clearAlErrors();
+            AL10.alGenBuffers(buffers[i]);
+            int error = AL10.alGetError();
+            if (error != AL10.AL_NO_ERROR) {
+                LOGGER.error("OpenAL {}[{}] 缓冲分配失败: 0x{}", label, i, Integer.toHexString(error));
+                cleanup();
+                return false;
             }
-            ByteBuffer silence = MemoryUtil.memCalloc(SAMPLES_PER_BUFFER * bytesPerSample)
-                    .order(ByteOrder.LITTLE_ENDIAN);
-            MemoryResourceTracker.allocated(Category.AUDIO_STAGING, silence.capacity());
-            try {
-                for (int b = 0; b < NUM_BUFFERS; b++) {
-                    silence.clear();
-                    AL10.alBufferData(buffers[i][b], monoFormat, silence, actualSampleRate);
-                    available.offerLast(buffers[i][b]);
-                }
-            } finally {
-                MemoryResourceTracker.freed(Category.AUDIO_STAGING, silence.capacity());
-                MemoryUtil.memFree(silence);
-            }
+            for (int buffer : buffers[i]) available.addLast(buffer);
             AL10.alSourcei(sources[i], AL10.AL_SOURCE_RELATIVE, AL10.AL_FALSE);
             forceSourceSpatialize(sources[i]);
             AL10.alSourcef(sources[i], AL10.AL_REFERENCE_DISTANCE, 3.0f);
@@ -706,13 +1070,14 @@ public class OpenALSpatialAudio {
         }
     }
 
-    private void pumpSource(int sourceId, ArrayDeque<float[]> pending, float gain) {
+    private void pumpSource(int sourceId, ArrayDeque<float[]> pending, float gain, int startOffset) {
         ArrayDeque<Integer> available = availableBuffers.get(sourceId);
         if (available == null) {
             return;
         }
         ArrayDeque<Boolean> mediaFlags = queuedMediaFlags.computeIfAbsent(sourceId,
                 ignored -> new ArrayDeque<>(NUM_BUFFERS));
+        boolean hadMedia = !mediaFlags.isEmpty();
         int processed = AL10.alGetSourcei(sourceId, AL10.AL_BUFFERS_PROCESSED);
         if (checkDeviceLost("pumpSource:alGetSourcei")) {
             return;
@@ -722,7 +1087,10 @@ public class OpenALSpatialAudio {
             if (buffer == 0 && checkDeviceLost("pumpSource:alSourceUnqueueBuffers")) {
                 return;
             }
-            if (Boolean.TRUE.equals(mediaFlags.pollFirst())) {
+            Boolean media = mediaFlags.pollFirst();
+            boolean tail = Boolean.FALSE.equals(media) && sourceId == primarySource() && queuedPropagationTail > 0;
+            if (tail) queuedPropagationTail--;
+            if (Boolean.TRUE.equals(media) || tail) {
                 sourceMediaBaseSamples.merge(sourceId, (long) SAMPLES_PER_BUFFER, Long::sum);
             }
             if (sourceId == primarySource()) {
@@ -734,21 +1102,39 @@ public class OpenALSpatialAudio {
             }
             available.offerLast(buffer);
         }
-        while (!available.isEmpty() && pending != null && !pending.isEmpty()) {
+        boolean ranDry = hadMedia && mediaFlags.isEmpty() && pending != null && !pending.isEmpty();
+        boolean physical = propagationDelay != null && sourceId == primarySource();
+        while (!available.isEmpty() && pending != null) {
+            boolean media = !pending.isEmpty();
+            if (!media && !(physical && speakerInputComplete && propagationDelay.hasTail())) break;
             int buffer = available.removeFirst();
-            float[] pcm = pending.removeFirst();
-            fillBuffer(buffer, pcm, gain);
+            float[] pcm = media ? pending.removeFirst() : null;
+            if (physical) pcm = propagationDelay.render(pcm);
+            float[] dry = pcm;
+            if (sourceId == primarySource() && speakerFilterUnavailable) {
+                if (speakerPcmShelf == null) speakerPcmShelf = new SpeakerPcmShelf(actualSampleRate, SAMPLES_PER_BUFFER);
+                dry = speakerPcmShelf.apply(pcm, speakerHighGain);
+            }
+            fillBuffer(buffer, dry, gain);
             AL10.alSourceQueueBuffers(sourceId, buffer);
             if (checkDeviceLost("pumpSource:alSourceQueueBuffers")) {
                 return;
             }
-            mediaFlags.offerLast(Boolean.TRUE);
+            mediaFlags.offerLast(media);
+            if (!media) queuedPropagationTail++;
             if (sourceId == primarySource() && primaryQueuedMediaFlags != null) {
-                primaryQueuedMediaFlags.offerLast(Boolean.TRUE);
+                if (speakerHistory != null) {
+                    long start = sourceMediaBaseSamples.getOrDefault(sourceId, 0L)
+                            + (long) primaryQueuedMediaFlags.size() * SAMPLES_PER_BUFFER;
+                    speakerHistory.append(start, pcm);
+                }
+                primaryQueuedMediaFlags.offerLast(media);
             }
         }
         if (!paused && AL10.alGetSourcei(sourceId, AL10.AL_SOURCE_STATE) != AL10.AL_PLAYING
                 && AL10.alGetSourcei(sourceId, AL10.AL_BUFFERS_QUEUED) > 0) {
+            if (ranDry && speakerHistory != null) ReflectionPerformanceMonitor.CLIENT.devicePressure();
+            if (startOffset > 0) AL10.alSourcei(sourceId, AL11.AL_SAMPLE_OFFSET, startOffset);
             AL10.alSourcePlay(sourceId);
         }
     }
@@ -764,7 +1150,8 @@ public class OpenALSpatialAudio {
             try {
                 int state = AL10.alGetSourcei(source, AL10.AL_SOURCE_STATE);
                 int queuedBuffers = !pause && state == AL10.AL_STOPPED
-                        ? AL10.alGetSourcei(source, AL10.AL_BUFFERS_QUEUED) : 0;
+                        ? AL10.alGetSourcei(source, AL10.AL_BUFFERS_QUEUED)
+                                - AL10.alGetSourcei(source, AL10.AL_BUFFERS_PROCESSED) : 0;
                 OpenAlPauseStatePolicy.Action action = OpenAlPauseStatePolicy.action(
                         pause, pauseSourceState(state), queuedBuffers);
                 if (action == OpenAlPauseStatePolicy.Action.PAUSE) {
@@ -828,7 +1215,15 @@ public class OpenALSpatialAudio {
         return deviceLost;
     }
 
-    private void fillBuffer(int bufferId, float[] pcm, float gain) {
+    /** 浮点方向总线允许多路相关信号相加超过 1，留给最终的设备混音器处理峰值。 */
+    void fillReflectionMix(int bufferId, float[] pcm) {
+        uploadScratch.clear();
+        for (float sample : pcm) uploadScratch.putFloat(sample);
+        uploadScratch.flip();
+        AL10.alBufferData(bufferId, monoFormat, uploadScratch, actualSampleRate);
+    }
+
+    void fillBuffer(int bufferId, float[] pcm, float gain) {
         int len = SAMPLES_PER_BUFFER;
         ByteBuffer buf = uploadScratch;
         if (buf == null || buf.capacity() < len * bytesPerSample) {
@@ -876,7 +1271,7 @@ public class OpenALSpatialAudio {
         return Math.max(0.0f, Math.min(1.0f, gain));
     }
 
-    private static void updateWorldSourcePosition(int sourceId, float[] listenerPos, float[] front, float[] local) {
+    private void updateWorldSourcePosition(int sourceId, int index, float[] listenerPos, float[] front, float[] local) {
         float lx = local != null && local.length > 0 ? local[0] : 0f;
         float ly = local != null && local.length > 1 ? local[1] : 0f;
         float lz = local != null && local.length > 2 ? local[2] : 0f;
@@ -886,10 +1281,19 @@ public class OpenALSpatialAudio {
         float worldX = listenerPos[0] + rightX * lx + front[0] * lz;
         float worldY = listenerPos[1] + ly;
         float worldZ = listenerPos[2] + rightZ * lx + front[2] * lz;
-        AL10.alSource3f(sourceId, AL10.AL_POSITION, worldX, worldY, worldZ);
+        setSourcePosition(sourceId, index, worldX, worldY, worldZ);
     }
 
-    private static void forceSourceSpatialize(int sourceId) {
+    private void setSourcePosition(int sourceId, int index, float x, float y, float z) {
+        int i = index * 3;
+        if (sourcePositions[i] == x && sourcePositions[i + 1] == y && sourcePositions[i + 2] == z) return;
+        AL10.alSource3f(sourceId, AL10.AL_POSITION, x, y, z);
+        sourcePositions[i] = x;
+        sourcePositions[i + 1] = y;
+        sourcePositions[i + 2] = z;
+    }
+
+    static void forceSourceSpatialize(int sourceId) {
         if (AL10.alIsExtensionPresent("AL_SOFT_source_spatialize")) {
             AL10.alSourcei(sourceId, SOFTSourceSpatialize.AL_SOURCE_SPATIALIZE_SOFT, AL10.AL_TRUE);
         }
@@ -971,6 +1375,12 @@ public class OpenALSpatialAudio {
         clearAlErrors();
         int source = AL10.alGenSources();
         int err = AL10.alGetError();
+        if ((err == AL10.AL_OUT_OF_MEMORY || source == 0) && SpeakerReflectionVoice.yieldToPrimary()) {
+            if (source != 0) AL10.alDeleteSources(source);
+            clearAlErrors();
+            source = AL10.alGenSources();
+            err = AL10.alGetError();
+        }
         if (err != AL10.AL_NO_ERROR) {
             if (source != 0) {
                 AL10.alDeleteSources(source);
@@ -984,29 +1394,6 @@ public class OpenALSpatialAudio {
             return 0;
         }
         return source;
-    }
-
-    /**
-     * 生成一个 OpenAL buffer。失败时返回 0，上层应立即 {@link #cleanup()}
-     */
-    private static int genBuffer(String type, int channelOrObj, int bufferIdx) {
-        clearAlErrors();
-        int buffer = AL10.alGenBuffers();
-        int err = AL10.alGetError();
-        if (err != AL10.AL_NO_ERROR) {
-            if (buffer != 0) {
-                AL10.alDeleteBuffers(buffer);
-            }
-            LOGGER.error("OpenAL genBuffer({}[{}][{}]) 失败: AL error 0x{}", type, channelOrObj, bufferIdx,
-                    Integer.toHexString(err).toUpperCase());
-            return 0;
-        }
-        if (buffer == 0) {
-            LOGGER.error("OpenAL genBuffer({}[{}][{}]) 返回 0: 设备 buffer 资源已耗尽或未初始化", type, channelOrObj,
-                    bufferIdx);
-            return 0;
-        }
-        return buffer;
     }
 
     static void clearAlErrors() {

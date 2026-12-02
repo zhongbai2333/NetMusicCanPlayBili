@@ -58,26 +58,17 @@ public final class ControlConsoleBlock extends HorizontalDirectionalBlock implem
     }
 
     public static final EnumProperty<Section> SECTION = EnumProperty.create("section", Section.class);
-    private static final VoxelShape CABINET = Shapes.or(
-            Block.box(1.9, 0, 2.6, 14.1, .85, 14.3),
-            Block.box(1.28, .85, 2.94, 14.72, 14.22, 14.92),
-            Block.box(1.18, .85, 1.93, 2.21, 14.2, 3.02),
-            Block.box(13.79, .85, 1.93, 14.82, 14.2, 3.02),
-            Block.box(2.24, 1.75, 2.18, 13.76, 5.80, 3.07),
-            Block.box(2.24, 6.58, 2.18, 13.76, 10.50, 3.07),
-            Block.box(2.24, 11.10, 2.20, 13.76, 13.34, 3.05));
-    private static final VoxelShape MIXER_REAR = Shapes.or(
-            Block.box(1.75, 14.21, 8.7651, 14.25, 18.7239, 14.72),
-            Block.box(0.76, 14.22, 8.7958, 1.75, 18.9185, 14.76),
-            Block.box(14.25, 14.22, 8.7958, 15.24, 18.9185, 14.76),
-            Block.box(9.55, 18.7239, 11.76, 10.95, 19.0939, 13.16),
-            Block.box(11.86, 18.7239, 11.76, 13.26, 19.0939, 13.16));
-    private static final VoxelShape WORKSTATION = Shapes.or(CABINET, MIXER_REAR,
-            Block.box(1.60, 14.19, 6.97, 14.40, 15.92, 10.35),
-            Block.box(.76, 14.04, .30, 15.24, 17.03, 2.6),
-            Block.box(.76, 14.52, 2.6, 15.24, 17.76, 5.0),
-            Block.box(.76, 15.14, 5, 15.24, 18.45, 7.3),
-            Block.box(.76, 15.76, 7.3, 15.24, 18.92, 9.53));
+    // 机柜占一格，倾斜的调音台与后沿超出格顶的部分归上半格。
+    private static final VoxelShape WORKSTATION = Shapes.or(
+            Block.box(1, 0, 1, 15, 13, 15),
+            Block.box(1, 13, 8.4, 15, 16.06, 15),
+            Block.box(0, 15, 8.4, 2, 17.06, 16),
+            Block.box(14, 15, 8.4, 16, 17.06, 16),
+            Block.box(2, 15, 14, 14, 17.06, 16),
+            Block.box(0, 11.75, 0.08, 16, 14.3, 2.4),
+            Block.box(0, 12.6, 2.4, 16, 15.2, 4.7),
+            Block.box(0, 13.5, 4.7, 16, 16.2, 7),
+            Block.box(0, 14.4, 7, 16, 17.06, 9.2));
     private static final Map<Direction, VoxelShape> LOWER = Shapes.rotateHorizontal(
             Shapes.join(WORKSTATION, Shapes.block(), BooleanOp.AND));
     private static final Map<Direction, VoxelShape> UPPER = Shapes.rotateHorizontal(

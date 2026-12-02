@@ -3,6 +3,7 @@ package com.zhongbai233.net_music_can_play_bili.client.renderer.video;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class VideoPerformanceFallbackPolicyTest {
     private static final VideoPerformanceFallbackPolicy.Config CONFIG =
@@ -63,6 +64,26 @@ class VideoPerformanceFallbackPolicyTest {
         assertEquals(50L, snapshot.latestSyncDriftMillis());
         assertEquals(0L, snapshot.syncDriftGrowthMillis());
         assertEquals(0, snapshot.consecutiveDriftGrowthSamples());
+    }
+
+    @Test
+    void returningToAVisibleScreenStartsANewPerformanceWindowAtTheNewFirstFrame() {
+        VideoPerformanceMonitor monitor = new VideoPerformanceMonitor();
+        monitor.start(1, 24, "videotoolbox");
+        for (int i = 0; i < 8; i++) monitor.recordSyncDriftMillis(100L * i);
+        assertEquals(VideoPerformanceFallbackPolicy.Decision.FALLBACK_LOW_FPS,
+                decide(monitor.snapshot(6_000_000_001L), true, true, false));
+
+        monitor.endCandidate();
+        monitor.recordStarvation();
+        monitor.recordSyncDriftMillis(3_000);
+        assertFalse(monitor.started());
+        monitor.start(7_000_000_001L, 24, "videotoolbox");
+        monitor.recordDecodedFrame(550_000);
+        var next = monitor.snapshot(7_040_000_001L);
+        assertEquals(0, next.starvationCount());
+        assertEquals(0, next.syncDriftGrowthMillis());
+        assertEquals(VideoPerformanceFallbackPolicy.Decision.WARMING_UP, decide(next, true, true, false));
     }
 
     private static VideoPerformanceFallbackPolicy.Decision decide(

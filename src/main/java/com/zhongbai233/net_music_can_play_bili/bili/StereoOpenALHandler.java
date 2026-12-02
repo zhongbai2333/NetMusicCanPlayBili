@@ -1,5 +1,8 @@
 package com.zhongbai233.net_music_can_play_bili.bili;
 
+import com.zhongbai233.net_music_can_play_bili.media.audio.ReflectionPerformanceMonitor;
+import com.zhongbai233.net_music_can_play_bili.client.audio.SpeakerRayDebug;
+import com.zhongbai233.net_music_can_play_bili.blockentity.SpeakerBlockEntity;
 import com.zhongbai233.net_music_can_play_bili.media.audio.AudioUtils;
 
 import com.zhongbai233.net_music_can_play_bili.media.audio.OpenALSpatialAudio;
@@ -89,6 +92,7 @@ public class StereoOpenALHandler implements com.zhongbai233.net_music_can_play_b
 
     /** 音响转发目标列表 */
     private final java.util.concurrent.CopyOnWriteArrayList<SpeakerAudioRelay> relays = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final SpeakerBedBalance bedBalance = new SpeakerBedBalance();
 
     public StereoOpenALHandler() {
         INSTANCES_CREATED.incrementAndGet();
@@ -172,7 +176,8 @@ public class StereoOpenALHandler implements com.zhongbai233.net_music_can_play_b
         OpenALSpatialAudio output = spatialAudio;
         cachedDrainStatus = AudioDrainPolicy.status(closed || outputCancelled, output != null && output.isDeviceLost(), inputEnded, paused,
                 initialized && output != null && !output.isDeviceLost(), 0L, pendingSamples,
-                pcmQueue.size(), output != null && output.isMediaDrained());
+                pcmQueue.size(), inputEnded && output != null && output.isMediaDrained()
+                        && relays.stream().noneMatch(SpeakerAudioRelay::hasReflectionTail));
     }
 
     private boolean enqueueBlock(float[][] block) {
@@ -264,8 +269,11 @@ public class StereoOpenALHandler implements com.zhongbai233.net_music_can_play_b
             started = true;
             startupPhaseAligned = false;
             lastFrameFeedNanos = System.nanoTime();
+            // 自由播放或按本地请求计时时，先送入两刻已解码的 PCM，跨过偶发的渲染停顿。
+            // 受外部时间轴约束的普通流仍遵守该时间轴允许的提前量。
+            int bufferedTicks = requestPacingConfigured || targetRelativeTicks == Long.MAX_VALUE ? 2 : 1;
             frameBudget = Math.min(MAX_BLOCKS_PER_TICK,
-                    (requestPacingConfigured ? 2.0D : 1.0D) * sampleRate / 20.0D / SAMPLES_PER_BLOCK);
+                    bufferedTicks * (double) sampleRate / 20.0D / SAMPLES_PER_BLOCK);
             // 统一通知所有 relay 可以开始播放（替代各自独立的 280ms 计时器）
             for (SpeakerAudioRelay relay : relays) {
                 relay.setHandlerStarted(true);
@@ -285,6 +293,7 @@ public class StereoOpenALHandler implements com.zhongbai233.net_music_can_play_b
         }
         int allowed = isAheadOfTarget(targetRelativeTicks) ? 0 : allowedBlocksForTarget(targetRelativeTicks);
         int fed = 0;
+        int balancedChannels = 0;
         float[][] block;
         OpenALSpatialAudio output = spatialAudio;
         if (output == null) {
@@ -296,8 +305,12 @@ public class StereoOpenALHandler implements com.zhongbai233.net_music_can_play_b
             }
             pcmQueue.poll();
             updateAudioLevel(block);
+            if (!relays.isEmpty() && balancedChannels != block.length) {
+                balancedChannels = block.length;
+                bedBalance.update(relays, balancedChannels, listenerPos);
+            }
             fed++;
-            feedRelays(block);
+            feedRelays(block, output);
         }
         totalSamplesFed += (long) fed * SAMPLES_PER_BLOCK;
         frameBudget = Math.max(0.0, frameBudget - fed);
@@ -331,10 +344,21 @@ public class StereoOpenALHandler implements com.zhongbai233.net_music_can_play_b
                 spatialAudio.setBedGain(1, gv);
             }
         }
+        boolean inputComplete = inputEnded && pcmQueue.isEmpty();
+        long speakerStart = relays.isEmpty() ? 0 : System.nanoTime();
         // 驱动所有音响 relay（relay 使用自身存储的音响位置，不传 machinePos）
         for (SpeakerAudioRelay relay : relays) {
-            relay.tick(listenerPos, muteWorldRelays);
+            relay.tick(listenerPos, muteWorldRelays, spatialAudio, inputComplete);
         }
+        if (spatialAudio != null) {
+            for (var relay : relays) relay.stageReflections(spatialAudio);
+            spatialAudio.finishSpeakerReflections();
+            if (SpeakerRayDebug.isRecording()) {
+                SpeakerRayDebug.publishDirections(spatialAudio, spatialAudio.playingReflectionDirections());
+                for (var relay : relays) relay.publishReflectionDebug();
+            }
+        }
+        if (speakerStart != 0) ReflectionPerformanceMonitor.CLIENT.audio(System.nanoTime() - speakerStart);
     }
 
     /** Drop actual decoded blocks made stale by setup before the first native media feed. */
@@ -438,27 +462,37 @@ public class StereoOpenALHandler implements com.zhongbai233.net_music_can_play_b
      * 没有被其它音响领取的声道。已被任意音响选择的声道绝不再混入其它 relay，
      * 避免 L/R 双音响都开融合时互相串台。
      */
-    private void feedRelays(float[][] block) {
+    private void feedRelays(float[][] block, OpenALSpatialAudio output) {
         if (relays.isEmpty() || block == null || block.length == 0) {
             return;
         }
-        for (SpeakerAudioRelay relay : relays) {
-            float[] mixed = SpeakerChannelMixer.baseMix(block, relay.getChannelIndex());
+        boolean crossover = bedBalance.hasCrossover();
+        var outputs = crossover ? List.copyOf(relays) : relays;
+        float[][] mixes = crossover ? new float[outputs.size()][] : null;
+        int index = 0;
+        for (var relay : outputs) {
+            int channel = relay.getChannelIndex();
+            float[] mixed = relay.mixBed(block, bedBalance.gainFor(relay));
+            if (mixes != null) mixes[index++] = mixed;
             if (mixed == null) {
                 continue;
             }
-            if (!relay.isAutoMixJoc()) {
-                relay.feedChannel(mixed);
-                continue;
-            }
-            for (int sourceChannel = 0; sourceChannel < block.length; sourceChannel++) {
-                if (SpeakerChannelMixer.isSourceClaimed(sourceChannel, block.length, relays)) {
-                    continue;
+            if (channel != SpeakerBlockEntity.CH_FULL_MIX && relay.isAutoMixJoc()
+                    && !(channel == SpeakerBlockEntity.CH_LFE && bedBalance.manages(relay))
+                    && !SpeakerChannelMixer.synthesizesBass(channel, block.length)) {
+                for (int sourceChannel = 0; sourceChannel < block.length; sourceChannel++) {
+                    if (!SpeakerChannelMixer.isSourceClaimed(sourceChannel, block.length, outputs)) {
+                        SpeakerChannelMixer.mixInto(mixed, block[sourceChannel], stereoMixGain(block.length));
+                    }
                 }
-                SpeakerChannelMixer.mixInto(mixed, block[sourceChannel], stereoMixGain(block.length));
             }
-            relay.feedMono(mixed);
+            relay.alignFirstBlock(output, SAMPLES_PER_BLOCK);
+            if (mixes == null) {
+                relay.splitMain(mixed, null, false, 0);
+                relay.feedMixed(mixed, channel, block.length);
+            }
         }
+        if (mixes != null) bedBalance.feed(outputs, mixes, block.length, SAMPLES_PER_BLOCK);
     }
 
     private static float stereoMixGain(int channelCount) {
@@ -487,13 +521,11 @@ public class StereoOpenALHandler implements com.zhongbai233.net_music_can_play_b
 
     public void addRelay(SpeakerAudioRelay relay) {
         if (relay != null && !relays.contains(relay)) {
-            relay.setSampleRate(sampleRate); // 注入正确采样率（如 44100Hz AAC/FLAC），避免 relay 用错误速率播放
-            relay.setPaused(paused);
             if (started) {
-                long baseline = spatialAudio != null ? spatialAudio.getConsumedSamples() : totalSamplesFed;
-                relay.flushQueuedAudio(baseline);
-                relay.setHandlerStarted(true); // 已开始播放时新 relay 立即获得启动信号
+                relay.joinRunningOutput();
             }
+            relay.setSampleRate(sampleRate);
+            relay.setPaused(paused);
             relays.add(relay);
         }
     }

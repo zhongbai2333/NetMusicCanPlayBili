@@ -5,12 +5,14 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 import com.zhongbai233.net_music_can_play_bili.NetMusicCanPlayBili;
 import com.zhongbai233.net_music_can_play_bili.media.audio.IndexedAudioEndpoint;
 import com.zhongbai233.net_music_can_play_bili.media.sync.PlaybackSourceId;
+import com.zhongbai233.net_music_can_play_bili.media.audio.SeatCalibration;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.datafix.DataFixTypes;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
+import org.jspecify.annotations.Nullable;
 
 import java.util.HashMap;
 import java.util.List;
@@ -31,7 +33,9 @@ public final class AudioPlaybackIndexSavedData extends SavedData {
 
     public static final Codec<AudioPlaybackIndexSavedData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             SOURCES_CODEC.optionalFieldOf("sources", Map.of()).forGetter(data -> data.sources),
-            ENDPOINTS_CODEC.optionalFieldOf("endpoints", Map.of()).forGetter(data -> data.endpoints))
+            ENDPOINTS_CODEC.optionalFieldOf("endpoints", Map.of()).forGetter(data -> data.endpoints),
+            Codec.unboundedMap(Codec.STRING, Codec.LONG).optionalFieldOf("videoProjectors", Map.of())
+                    .forGetter(data -> encodeLongKeys(data.videoProjectors)))
             .apply(instance, AudioPlaybackIndexSavedData::new));
 
     public static final SavedDataType<AudioPlaybackIndexSavedData> TYPE = new SavedDataType<>(
@@ -40,14 +44,22 @@ public final class AudioPlaybackIndexSavedData extends SavedData {
 
     private final Map<Long, SourceEntry> sources;
     private final Map<UUID, EndpointEntry> endpoints;
+    /** 视频投影仪坐标到音源坐标，区块卸载后仍能核对影院的银幕。 */
+    private final Map<Long, Long> videoProjectors;
+    /** 布置引导只在音源、声道或端点身份改变后重查清单。 */
+    private long layoutRevision;
+
+    public synchronized long layoutRevision() { return layoutRevision; }
 
     public AudioPlaybackIndexSavedData() {
-        this(new HashMap<>(), new HashMap<>());
+        this(Map.of(), Map.of(), Map.of());
     }
 
-    private AudioPlaybackIndexSavedData(Map<Long, SourceEntry> sources, Map<UUID, EndpointEntry> endpoints) {
+    private AudioPlaybackIndexSavedData(Map<Long, SourceEntry> sources, Map<UUID, EndpointEntry> endpoints,
+            Map<String, Long> videoProjectors) {
         this.sources = new HashMap<>(sources);
         this.endpoints = new HashMap<>(endpoints);
+        this.videoProjectors = decodeLongKeys(videoProjectors);
     }
 
     public static AudioPlaybackIndexSavedData get(ServerLevel level) {
@@ -70,6 +82,7 @@ public final class AudioPlaybackIndexSavedData extends SavedData {
             }
         }
         if (changed) {
+            layoutRevision++;
             setDirty();
         }
     }
@@ -86,6 +99,7 @@ public final class AudioPlaybackIndexSavedData extends SavedData {
         SourceEntry removed = sources.remove(packed);
         boolean endpointsRemoved = endpoints.entrySet().removeIf(entry -> entry.getValue().sourcePos() == packed);
         if (removed != null || endpointsRemoved) {
+            layoutRevision++;
             setDirty();
         }
     }
@@ -102,6 +116,9 @@ public final class AudioPlaybackIndexSavedData extends SavedData {
                 .map(source -> source.sourceId()).orElse(endpoint.sourceId());
         EndpointEntry normalized = endpoint.withSourceId(sourceId);
         if (!normalized.equals(current)) {
+            if (current == null || current.channelIndex() != normalized.channelIndex()
+                    || current.sourcePos() != normalized.sourcePos() || current.endpointPos() != normalized.endpointPos()
+                    || !current.sourceId().equals(normalized.sourceId())) layoutRevision++;
             endpoints.put(normalized.endpointId(), normalized);
             setDirty();
         }
@@ -109,6 +126,7 @@ public final class AudioPlaybackIndexSavedData extends SavedData {
 
     public synchronized void removeEndpoint(UUID endpointId) {
         if (endpointId != null && endpoints.remove(endpointId) != null) {
+            layoutRevision++;
             setDirty();
         }
     }
@@ -116,6 +134,7 @@ public final class AudioPlaybackIndexSavedData extends SavedData {
     public synchronized void removeEndpointAt(BlockPos endpointPos) {
         if (endpointPos != null && endpoints.entrySet().removeIf(
                 entry -> entry.getValue().endpointPos() == endpointPos.asLong())) {
+            layoutRevision++;
             setDirty();
         }
     }
@@ -132,8 +151,22 @@ public final class AudioPlaybackIndexSavedData extends SavedData {
         return List.copyOf(endpoints.values());
     }
 
-    private static Map<Long, SourceEntry> decodeLongKeys(Map<String, SourceEntry> raw) {
-        Map<Long, SourceEntry> result = new HashMap<>();
+    /** 放置、读入老存档、改绑或真正拆除时更新。只在绑定发生变化时通知引导。 */
+    public synchronized void setVideoProjectorSource(BlockPos projector, @Nullable BlockPos source) {
+        Long next = source == null ? null : source.asLong();
+        Long previous = next == null ? videoProjectors.remove(projector.asLong()) : videoProjectors.put(projector.asLong(), next);
+        if (!Objects.equals(previous, next)) {
+            layoutRevision++;
+            setDirty();
+        }
+    }
+
+    public synchronized boolean hasVideoProjectorFor(BlockPos source) {
+        return videoProjectors.containsValue(source.asLong());
+    }
+
+    private static <T> Map<Long, T> decodeLongKeys(Map<String, T> raw) {
+        Map<Long, T> result = new HashMap<>();
         raw.forEach((key, value) -> {
             try {
                 result.put(Long.parseLong(key), value);
@@ -143,8 +176,8 @@ public final class AudioPlaybackIndexSavedData extends SavedData {
         return result;
     }
 
-    private static Map<String, SourceEntry> encodeLongKeys(Map<Long, SourceEntry> raw) {
-        Map<String, SourceEntry> result = new HashMap<>();
+    private static <T> Map<String, T> encodeLongKeys(Map<Long, T> raw) {
+        Map<String, T> result = new HashMap<>();
         raw.forEach((key, value) -> result.put(Long.toString(key), value));
         return result;
     }
@@ -187,7 +220,24 @@ public final class AudioPlaybackIndexSavedData extends SavedData {
     }
 
     public record EndpointEntry(UUID endpointId, String sourceId, long sourcePos, long endpointPos,
-            int channelIndex, float volume, boolean autoMixJoc, float maxDistance, long revision) {
+            int channelIndex, float volume, boolean autoMixJoc, float maxDistance, long revision, float calibrationDb,
+            int emissionDirection, int seatDelayMicros) {
+        public EndpointEntry(UUID id, String source, long sourcePos, long endpointPos, int channel, float volume,
+                boolean joc, float distance, long revision, float db, int direction) {
+            this(id, source, sourcePos, endpointPos, channel, volume, joc, distance, revision, db, direction, 0);
+        }
+
+        public EndpointEntry(UUID endpointId, String sourceId, long sourcePos, long endpointPos,
+                int channelIndex, float volume, boolean autoMixJoc, float maxDistance, long revision, float calibrationDb) {
+            this(endpointId, sourceId, sourcePos, endpointPos, channelIndex, volume, autoMixJoc, maxDistance,
+                    revision, calibrationDb, 0);
+        }
+
+        public EndpointEntry(UUID endpointId, String sourceId, long sourcePos, long endpointPos,
+                int channelIndex, float volume, boolean autoMixJoc, float maxDistance, long revision) {
+            this(endpointId, sourceId, sourcePos, endpointPos, channelIndex, volume, autoMixJoc, maxDistance, revision, 0);
+        }
+
         public static final Codec<EndpointEntry> CODEC = RecordCodecBuilder.create(instance -> instance.group(
                 Codec.STRING.fieldOf("endpointId").forGetter(entry -> entry.endpointId().toString()),
                 Codec.STRING.optionalFieldOf("sourceId", "").forGetter(entry -> entry.sourceId()),
@@ -197,13 +247,18 @@ public final class AudioPlaybackIndexSavedData extends SavedData {
                 Codec.FLOAT.optionalFieldOf("volume", 1.0F).forGetter(entry -> entry.volume()),
                 Codec.BOOL.optionalFieldOf("autoMixJoc", false).forGetter(entry -> entry.autoMixJoc()),
                 Codec.FLOAT.optionalFieldOf("maxDistance", 64.0F).forGetter(entry -> entry.maxDistance()),
-                Codec.LONG.optionalFieldOf("revision", 0L).forGetter(entry -> entry.revision()))
+                Codec.LONG.optionalFieldOf("revision", 0L).forGetter(entry -> entry.revision()),
+                Codec.FLOAT.optionalFieldOf("seatTrimDb", 0f).forGetter(EndpointEntry::calibrationDb),
+                Codec.INT.optionalFieldOf("emissionDirection", 0).forGetter(EndpointEntry::emissionDirection),
+                Codec.INT.optionalFieldOf("seatDelayMicros", 0).forGetter(EndpointEntry::seatDelayMicros))
                 .apply(instance, (endpointId, sourceId, sourcePos, endpointPos, channelIndex, volume,
-                        autoMixJoc, maxDistance, revision) -> new EndpointEntry(
+                        autoMixJoc, maxDistance, revision, db, direction, delay) -> new EndpointEntry(
                                 UUID.fromString(endpointId), sourceId, sourcePos, endpointPos,
-                                channelIndex, volume, autoMixJoc, maxDistance, revision)));
+                                channelIndex, volume, autoMixJoc, maxDistance, revision, db, direction, delay)));
 
         public EndpointEntry {
+            calibrationDb = SeatCalibration.clampDb(calibrationDb);
+            seatDelayMicros = SeatCalibration.clampDelay(seatDelayMicros);
             if (endpointId == null || sourceId == null || revision < 0L) {
                 throw new IllegalArgumentException("invalid persistent audio endpoint");
             }
@@ -213,7 +268,7 @@ public final class AudioPlaybackIndexSavedData extends SavedData {
 
         EndpointEntry withSourceId(String value) {
             return new EndpointEntry(endpointId, value != null ? value : "", sourcePos, endpointPos,
-                    channelIndex, volume, autoMixJoc, maxDistance, revision);
+                    channelIndex, volume, autoMixJoc, maxDistance, revision, calibrationDb, emissionDirection, seatDelayMicros);
         }
 
         public Optional<IndexedAudioEndpoint> toIndexed(String dimension) {

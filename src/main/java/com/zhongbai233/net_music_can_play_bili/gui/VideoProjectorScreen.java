@@ -1,6 +1,7 @@
 package com.zhongbai233.net_music_can_play_bili.gui;
 
 import com.zhongbai233.net_music_can_play_bili.blockentity.ModernTurntableBlockEntity;
+import com.zhongbai233.net_music_can_play_bili.blockentity.LiveStreamerBlockEntity;
 import com.zhongbai233.net_music_can_play_bili.blockentity.VideoProjectorBlockEntity;
 import com.zhongbai233.net_music_can_play_bili.client.ModernTurntableVideoClient;
 import com.zhongbai233.net_music_can_play_bili.client.renderer.video.VideoBillboardPreview;
@@ -14,111 +15,52 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 
 import java.util.List;
 
-public class VideoProjectorScreen extends BlackGoldScreen {
+public class VideoProjectorScreen extends ProjectorPlacementScreen {
     private static final int[] QUALITY_VALUES = { 127, 120, 116, 112, 80, 64, 32, 16 };
     private static final List<String> QUALITY_LABELS = List.of(
-            "尝试 8K", "尝试 4K", "尝试 1080P60", "尝试 1080P+",
-            "尝试 1080P", "尝试 720P", "尝试 480P", "尝试 360P");
-
-    private CycleWidget qualityBtn;
+            "8K", "4K", "1080p60", "1080p+", "1080p", "720p", "480p", "360p");
 
     public VideoProjectorScreen(BlockPos pos) {
-        super(Component.literal("▣ 视频投影仪"), pos);
-    }
-
-    @Override
-    protected int boxH() {
-        return 344;
+        super(Component.translatable("block.net_music_can_play_bili.video_projector"), pos);
     }
 
     @Override
     protected void buildWidgets() {
-        int bx = boxX(), by = boxY();
-        int sliderX = bx + PAD + 54;
-        int resetX = sliderX + SLIDER_W + 4 + VAL_W + 3;
-        int rowY = by + HEADER_H + 54;
         VideoProjectorBlockEntity be = getProjectorBE();
-
-        ConfigSlider yawS = addConfigSlider(sliderX, rowY, 0, 360,
-                be != null ? be.getProjectionYaw() : 180,
-                v -> {
-                    if (be != null)
-                        be.setProjectionYaw(v);
-                });
-        addResetButton(resetX, rowY, 180f, yawS);
-        rowY += 26;
-
-        ConfigSlider pitchS = addConfigSlider(sliderX, rowY, -90, 90,
-                be != null ? be.getProjectionPitch() : 0,
-                v -> {
-                    if (be != null)
-                        be.setProjectionPitch(v);
-                });
-        addResetButton(resetX, rowY, 0f, pitchS);
-        rowY += 26;
-
-        ConfigSlider heightS = addConfigSlider(sliderX, rowY, -5.0f, 5.0f,
-                be != null ? be.getProjectionHeight() : 1.8f,
-                v -> {
-                    if (be != null)
-                        be.setProjectionHeight(v);
-                });
-        addResetButton(resetX, rowY, 1.8f, heightS);
-        rowY += 26;
-
-        ConfigSlider distXS = addConfigSlider(sliderX, rowY, -5.0f, 5.0f,
-                be != null ? be.getProjectionDistanceX() : 0.0f,
-                v -> {
-                    if (be != null)
-                        be.setProjectionDistanceX(v);
-                });
-        addResetButton(resetX, rowY, 0f, distXS);
-        rowY += 26;
-
-        ConfigSlider distZS = addConfigSlider(sliderX, rowY, -5.0f, 5.0f,
-                be != null ? be.getProjectionDistanceZ() : 0.0f,
-                v -> {
-                    if (be != null)
-                        be.setProjectionDistanceZ(v);
-                });
-        addResetButton(resetX, rowY, 0f, distZS);
-        rowY += 26;
-
-        ConfigSlider scaleS = addConfigSlider(sliderX, rowY, 0.25f, 3.0f,
-                be != null ? be.getProjectionScale() : 1.0f,
-                v -> {
-                    if (be != null)
-                        be.setProjectionScale(v);
-                });
-        addResetButton(resetX, rowY, 1.0f, scaleS);
-        rowY += 26;
-
+        if (be == null) {
+            return;
+        }
+        addPlacementControls(be, 1.8F);
+        if (fineTune) {
+            return;
+        }
+        int sliderX = boxX() + PAD + 54, rowY = boxY() + 108;
+        int resetX = sliderX + SLIDER_W + 4 + VAL_W + 3;
         ConfigSlider brightnessS = addConfigSlider(sliderX, rowY, 0.0F, 100.0F,
-                (be != null ? be.getProjectionBrightness() : 1.0F) * 100.0F,
-                v -> {
-                    if (be != null)
+                be.getProjectionBrightness() * 100.0F, v -> {
+                    if (Float.isFinite(v)) {
                         be.setProjectionBrightness(v / 100.0F);
-                });
-        addResetButton(resetX, rowY, 100.0F, brightnessS);
-        rowY += 30;
-
-        int qualityIndex = qualityIndex(be != null ? be.getPreferredQuality()
-                : VideoProjectorBlockEntity.DEFAULT_PREFERRED_QUALITY);
-        qualityBtn = addCycleWidget(sliderX, rowY, QUALITY_LABELS, qualityIndex,
-                v -> {
-                    if (be != null) {
-                        be.setPreferredQuality(QUALITY_VALUES[Math.clamp(v, 0, QUALITY_VALUES.length - 1)]);
-                        sendConfigToServer(be);
-                        ModernTurntableVideoClient.refreshProjector(blockPos);
+                        dirty = true;
                     }
                 });
+        addResetButton(resetX, rowY, 100.0F, brightnessS);
+        addRenderableWidget(new BlackGoldButton(sliderX, rowY + 30, SLIDER_W, SLIDER_H,
+                Component.literal(QUALITY_LABELS.get(qualityIndex(be.getPreferredQuality()))), button -> {
+                    int next = (qualityIndex(be.getPreferredQuality()) + 1) % QUALITY_VALUES.length;
+                    be.setPreferredQuality(QUALITY_VALUES[next]);
+                    button.setMessage(Component.literal(QUALITY_LABELS.get(next)));
+                    dirty = true;
+                    onSave();
+                    ModernTurntableVideoClient.refreshProjector(blockPos);
+                }, GOLD));
     }
 
     @Override
     protected void onSave() {
         VideoProjectorBlockEntity be = getProjectorBE();
-        if (be != null) {
+        if (dirty && be != null && minecraft.getConnection() != null) {
             sendConfigToServer(be);
+            dirty = false;
         }
     }
 
@@ -134,9 +76,14 @@ public class VideoProjectorScreen extends BlackGoldScreen {
 
     @Override
     protected void drawContent(GuiGraphicsExtractor g, int bx, int by, int mx, int my) {
+        if (fineTune) {
+            drawAdjustmentLabels(g);
+            return;
+        }
         drawLinkInfo(g, bx, by);
-        drawLabels(g, bx, by);
-        drawQualityOverlay(g);
+        g.centeredText(font, Component.translatable("gui.net_music_can_play_bili.frame.brightness"), bx + PAD + 25, by + 114, TEXT_SECONDARY);
+        g.centeredText(font, Component.translatable("gui.net_music_can_play_bili.frame.quality"), bx + PAD + 25, by + 144, TEXT_SECONDARY);
+        drawFrameSize(g, getProjectorBE());
     }
 
     private VideoProjectorBlockEntity getProjectorBE() {
@@ -166,7 +113,7 @@ public class VideoProjectorScreen extends BlackGoldScreen {
             String s = t.getSongName();
             info = s.length() > 26 ? s.substring(0, 24) + ".." : s;
         } else if (level.getBlockEntity(
-                linked) instanceof com.zhongbai233.net_music_can_play_bili.blockentity.LiveStreamerBlockEntity live
+                linked) instanceof LiveStreamerBlockEntity live
                 && !live.getRoomId().isEmpty()) {
             info = "B站直播 " + live.getRoomId();
         }
@@ -194,26 +141,6 @@ public class VideoProjectorScreen extends BlackGoldScreen {
 
     private static String fallbackLabel(String reason) {
         return VideoFallbackReason.userLabel(reason);
-    }
-
-    private void drawLabels(GuiGraphicsExtractor g, int bx, int by) {
-        int lx = bx + PAD, ry = by + HEADER_H + 58;
-        String[] labels = { "水平朝向", "俯仰角度", "投影高度", "投影X轴", "投影Z轴", "画面大小", "画面亮度", "请求画质" };
-        for (String lb : labels) {
-            g.centeredText(font, Component.literal(lb), lx + 27, ry, TEXT_SECONDARY);
-            ry += 26;
-        }
-        g.centeredText(font, Component.literal("实际清晰度会受视频源和账号权限影响"),
-                bx + BOX_W / 2, by + boxH() - 28, TEXT_DIM);
-    }
-
-    private void drawQualityOverlay(GuiGraphicsExtractor g) {
-        if (qualityBtn == null)
-            return;
-        int x = qualityBtn.getX(), y = qualityBtn.getY(), w = qualityBtn.getWidth(), h = qualityBtn.getHeight();
-        g.fillGradient(x, y, x + w, y + h, GOLD & 0x30FFFFFF, GOLD & 0x18FFFFFF);
-        g.centeredText(font, Component.literal("◈ " + qualityBtn.currentOption()),
-                x + w / 2, y + 5, GOLD);
     }
 
     private static int qualityIndex(int quality) {

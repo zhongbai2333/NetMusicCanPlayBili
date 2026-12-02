@@ -1,6 +1,5 @@
 package com.zhongbai233.net_music_can_play_bili.client.audio;
 
-import com.zhongbai233.net_music_can_play_bili.bili.SpeakerAudioRelay;
 import com.zhongbai233.net_music_can_play_bili.media.audio.AudioEndpointIndex;
 import com.zhongbai233.net_music_can_play_bili.media.audio.IndexedAudioEndpoint;
 import com.zhongbai233.net_music_can_play_bili.media.sync.PlaybackSourceId;
@@ -163,11 +162,8 @@ public final class ClientAudioEndpointIndex {
 
     private static void ensureRelay(BlockPos speakerPos, BlockPos sourcePos,
             AudioEndpointSnapshotPacket.Endpoint endpoint) {
-        if (!ClientAudioOutputRegistry.hasRelayAt(speakerPos)) {
-            SpeakerAudioRelay relay = new SpeakerAudioRelay();
-            ClientAudioOutputRegistry.registerRelay(speakerPos, sourcePos, relay);
-        }
-        ClientAudioOutputRegistry.updateRelayConfig(speakerPos, endpoint.channelIndex(), endpoint.volume(),
-                endpoint.autoMixJoc(), endpoint.maxDistance());
+        ClientAudioOutputRegistry.configurePhysicalSpeaker(speakerPos, sourcePos, endpoint.channelIndex(),
+                endpoint.volume(), endpoint.autoMixJoc(), endpoint.maxDistance(), endpoint.calibrationDb(),
+                endpoint.seatDelayMicros(), endpoint.emissionDirection(), endpoint.endpointId(), endpoint.revision());
     }
 }

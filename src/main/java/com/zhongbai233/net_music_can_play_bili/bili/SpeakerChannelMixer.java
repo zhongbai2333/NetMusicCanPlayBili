@@ -1,5 +1,6 @@
 package com.zhongbai233.net_music_can_play_bili.bili;
 
+import com.zhongbai233.net_music_can_play_bili.blockentity.SpeakerBlockEntity;
 import java.util.Arrays;
 
 /**
@@ -14,6 +15,20 @@ final class SpeakerChannelMixer {
 
     static float[] baseMix(float[][] pcmChannels, int logicalChannel) {
         int samples = sampleCount(pcmChannels);
+        if (logicalChannel == SpeakerBlockEntity.CH_FULL_MIX && samples > 0) {
+            // E-AC-3 的兼容声床已包含完整节目，重建的 JOC 对象不再叠加一次。
+            float[] mixed = new float[samples];
+            int count = 0;
+            for (float[] channel : pcmChannels) {
+                if (channel != null && channel.length > 0) {
+                    count++;
+                }
+            }
+            for (float[] channel : pcmChannels) {
+                mixInto(mixed, channel, 1.0F / count);
+            }
+            return mixed;
+        }
         if (logicalChannel < 0 || samples == 0) {
             return null;
         }
@@ -39,7 +54,8 @@ final class SpeakerChannelMixer {
             return false;
         }
         for (SpeakerAudioRelay relay : relays) {
-            if (relay != null && contains(sourceChannels(relay.getChannelIndex(), channelCount), sourceChannel)) {
+            if (relay != null && !synthesizesBass(relay.getChannelIndex(), channelCount)
+                    && contains(sourceChannels(relay.getChannelIndex(), channelCount), sourceChannel)) {
                 return true;
             }
         }
@@ -49,6 +65,11 @@ final class SpeakerChannelMixer {
     static int primarySourceChannel(int logicalChannel, int channelCount) {
         int[] sources = sourceChannels(logicalChannel, channelCount);
         return sources.length > 0 ? sources[0] : -1;
+    }
+
+    /** 单声道和立体声都没有独立的低频效果声道，低音炮只领取低频分量。 */
+    static boolean synthesizesBass(int logicalChannel, int channelCount) {
+        return logicalChannel == SpeakerBlockEntity.CH_LFE && (channelCount == 1 || channelCount == 2);
     }
 
     /**
@@ -98,7 +119,7 @@ final class SpeakerChannelMixer {
         }
         int n = Math.min(target.length, source.length);
         for (int i = 0; i < n; i++) {
-            target[i] = softClip(target[i] + source[i] * gain);
+            target[i] += source[i] * gain;
         }
     }
 
@@ -122,7 +143,10 @@ final class SpeakerChannelMixer {
         return false;
     }
 
-    private static float softClip(float sample) {
-        return Math.max(-1.0f, Math.min(1.0f, sample));
+    /** 浮点叠加完成后统一限幅，让直达声和反射声读取同一份最终波形。 */
+    static void limitOutput(float[] samples) {
+        for (int i = 0; i < samples.length; i++) {
+            samples[i] = Math.clamp(samples[i], -1f, 1f);
+        }
     }
 }

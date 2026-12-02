@@ -1,5 +1,6 @@
 package com.zhongbai233.net_music_can_play_bili.bili;
 
+import com.zhongbai233.net_music_can_play_bili.media.audio.ReflectionPerformanceMonitor;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
@@ -26,6 +27,19 @@ public final class BiliConfig {
     /** Dolby 全景声默认开启，可在电脑界面关闭。 */
     public static volatile boolean dolbyEnabled = true;
     public static volatile boolean dolbyJocEnabled = true;
+    /** 本地实体音箱是否按世界障碍物衰减直达声。 */
+    public static volatile boolean speakerOcclusionEnabled = true;
+    /** 允许实体音箱播放方块表面的早期反射。 */
+    public static volatile boolean speakerReflectionsEnabled = true;
+    /** 0 表示按本机负载自动分配，手动值是本客户端的辅助路径总预算。 */
+    public static volatile int speakerReflectionBudget;
+    public static final int MAX_ACOUSTIC_PATHS = 96;
+    /** 实体音箱的地形绕射。 */
+    public static volatile boolean speakerDiffractionEnabled = true;
+    /** 本机为同一播放源的主箱和低音炮启用 80 Hz 分频。 */
+    public static volatile boolean speakerBassManagementEnabled;
+    /** 由听者附近几何和材质控制的晚期混响。 */
+    public static volatile boolean speakerReverbEnabled = true;
     public static volatile int dolbyMaxObjectSources = 64;
     public static volatile double stereoCrossfeed = 0.16;
     /** 可手动粘贴浏览器 navigator.userAgent，用于规避 B站 CDN 对旧 UA/异常 UA 的风控。 */
@@ -34,6 +48,11 @@ public final class BiliConfig {
     public static volatile boolean rotateUserAgent = BiliApiProperties.rotateUserAgent();
 
     private BiliConfig() {
+    }
+
+    /** 几何分配与原生辅助声源使用同一个生效上限。 */
+    public static int acousticPathLimit() {
+        return speakerReflectionBudget == 0 ? ReflectionPerformanceMonitor.CLIENT.limit() : Math.clamp(speakerReflectionBudget, 8, MAX_ACOUSTIC_PATHS);
     }
 
     public static void load() {
@@ -93,6 +112,15 @@ public final class BiliConfig {
             if (root.has("dolbyJocEnabled")) {
                 dolbyJocEnabled = root.get("dolbyJocEnabled").getAsBoolean();
             }
+            speakerOcclusionEnabled = !root.has("speakerOcclusionEnabled")
+                    || root.get("speakerOcclusionEnabled").getAsBoolean();
+            speakerDiffractionEnabled = !root.has("speakerDiffractionEnabled") || root.get("speakerDiffractionEnabled").getAsBoolean();
+            speakerBassManagementEnabled = root.has("speakerBassManagementEnabled") && root.get("speakerBassManagementEnabled").getAsBoolean();
+            speakerReverbEnabled = !root.has("speakerReverbEnabled") || root.get("speakerReverbEnabled").getAsBoolean();
+            speakerReflectionsEnabled = !root.has("speakerReflectionsEnabled")
+                    || root.get("speakerReflectionsEnabled").getAsBoolean();
+            int paths = root.has("speakerReflectionBudget") ? root.get("speakerReflectionBudget").getAsInt() : 0;
+            speakerReflectionBudget = paths == 0 ? 0 : Math.clamp(paths, 8, MAX_ACOUSTIC_PATHS);
             if (root.has("dolbyMaxObjectSources")) {
                 dolbyMaxObjectSources = root.get("dolbyMaxObjectSources").getAsInt();
             }
@@ -234,6 +262,12 @@ public final class BiliConfig {
         root.remove(LEGACY_WEB_COOKIE);
         root.addProperty("dolbyEnabled", dolbyEnabled);
         root.addProperty("dolbyJocEnabled", dolbyJocEnabled);
+        root.addProperty("speakerOcclusionEnabled", speakerOcclusionEnabled);
+        root.addProperty("speakerReflectionsEnabled", speakerReflectionsEnabled);
+        root.addProperty("speakerReflectionBudget", speakerReflectionBudget);
+        root.addProperty("speakerDiffractionEnabled", speakerDiffractionEnabled);
+        root.addProperty("speakerBassManagementEnabled", speakerBassManagementEnabled);
+        root.addProperty("speakerReverbEnabled", speakerReverbEnabled);
         root.addProperty("dolbyMaxObjectSources", dolbyMaxObjectSources());
         root.addProperty("stereoCrossfeed", stereoCrossfeed);
         root.addProperty("userAgent", BiliConfig.userAgent != null ? BiliConfig.userAgent : "");

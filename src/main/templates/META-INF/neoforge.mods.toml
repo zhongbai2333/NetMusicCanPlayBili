@@ -9,6 +9,8 @@ version = "${mod_version}"
 displayName = "${mod_name}"
 displayURL = "https://github.com/zhongbai2333/NetMusicCanPlayBili"
 authors = "${mod_authors}"
+credits = """感谢「很可能是会说话的狗」优化设备模型与贴图。
+Thanks to 很可能是会说话的狗 for refining the device models and textures. Device artwork is licensed under LGPL-2.0-only."""
 description = """${mod_description}"""
 logoFile = "logo.png"
 enumExtensions = "META-INF/enumextensions.json"

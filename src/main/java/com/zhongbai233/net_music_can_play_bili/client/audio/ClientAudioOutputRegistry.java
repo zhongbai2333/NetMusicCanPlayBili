@@ -1,21 +1,34 @@
 package com.zhongbai233.net_music_can_play_bili.client.audio;
 
+import com.zhongbai233.net_music_can_play_bili.media.audio.OpenALSpatialAudio;
+import com.zhongbai233.net_music_can_play_bili.media.audio.ReflectionPerformanceMonitor;
+import com.zhongbai233.net_music_can_play_bili.blockentity.SpeakerBlockEntity;
 import com.mojang.logging.LogUtils;
 import com.zhongbai233.net_music_can_play_bili.media.audio.AudioUtils;
 import com.zhongbai233.net_music_can_play_bili.media.audio.AudioPlaybackRange;
+import com.zhongbai233.net_music_can_play_bili.media.audio.SeatCalibration;
 import com.zhongbai233.net_music_can_play_bili.media.sync.PlaybackSourceId;
 import com.zhongbai233.net_music_can_play_bili.bili.DolbyAudioHandler;
+import com.zhongbai233.net_music_can_play_bili.bili.BiliConfig;
 import com.zhongbai233.net_music_can_play_bili.bili.SpeakerAudioRelay;
 import com.zhongbai233.net_music_can_play_bili.bili.StereoOpenALHandler;
 import com.zhongbai233.net_music_can_play_bili.media.sync.PlaybackSessionId;
 import com.zhongbai233.net_music_can_play_bili.media.sync.PlaybackApproachPredictor;
 import com.zhongbai233.net_music_can_play_bili.util.concurrent.NetMusicThreadFactory;
 import net.minecraft.core.BlockPos;
+import com.zhongbai233.net_music_can_play_bili.media.audio.SpeakerReverbBus;
+import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.world.phys.Vec3;
 import org.slf4j.Logger;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Iterator;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -35,6 +48,14 @@ public class ClientAudioOutputRegistry {
 
     /** 音响 relay 注册表：speakerPos → relay */
     private static final ConcurrentMap<BlockPos, SpeakerAudioRelay> RELAYS = new ConcurrentHashMap<>();
+    private static final ListenerRoomAcoustics ROOM = new ListenerRoomAcoustics();
+    private static final SpeakerReverbBus ROOM_BUS = new SpeakerReverbBus();
+    private static final DoorwayRoomAcoustics DOORWAY = new DoorwayRoomAcoustics();
+    private static final SpeakerReverbBus DOORWAY_BUS = new SpeakerReverbBus(1);
+    private static ClientLevel monitoredLevel;
+    private static final SpeakerReflectionScheduler REFLECTIONS = new SpeakerReflectionScheduler();
+    private static Iterator<SpeakerAudioRelay> diffractionCursor = Collections.emptyIterator();
+    private static volatile Iterator<SpeakerAudioRelay> acousticCursor = Collections.emptyIterator();
     /** relay → turntable 反向映射 */
     private static final ConcurrentMap<BlockPos, BlockPos> RELAY_TURNTABLE = new ConcurrentHashMap<>();
     /** 中控台的逻辑绑定所有权，独立于进入 hardRange 后才创建的短命 relay。 */
@@ -142,13 +163,122 @@ public class ClientAudioOutputRegistry {
         }
     }
 
+    /** 客户端已提交方块或区块变更，撤销附近音箱的镜面几何缓存。 */
+    public static void invalidateReflectionGeometry(ClientLevel level, int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+        if (RELAYS.isEmpty()) return;
+        var client = Minecraft.getInstance();
+        Runnable invalidate = () -> {
+            REFLECTIONS.invalidate(level, minX, minY, minZ, maxX, maxY, maxZ);
+            DOORWAY.invalidate(level, minX, minY, minZ, maxX, maxY, maxZ);
+        };
+        if (client.isSameThread()) invalidate.run();
+        else client.execute(invalidate);
+    }
+
     public static void updateListenerPosition(float[] listenerPos) {
         if (listenerPos != null) {
             ClientAudioOutputRegistry.listenerPos = AudioUtils.copyPos3(listenerPos);
         }
     }
 
+    /** 每个客户端 tick 轮询至多四只可听音箱，查询的射线与媒体对象数量无关。 */
+    public static void tickSpeakerAcoustics(ClientLevel level, Vec3 listener, long now) {
+        float[] currentListener = listenerPos;
+        if (level == null || currentListener == null || !BiliConfig.speakerOcclusionEnabled || RELAYS.isEmpty()) {
+            if (monitoredLevel != null) {
+                ReflectionPerformanceMonitor.CLIENT.interrupt();
+                monitoredLevel = null;
+            }
+            REFLECTIONS.clear();
+            clearRooms();
+            return;
+        }
+        if (monitoredLevel != level) {
+            clearRooms();
+            ReflectionPerformanceMonitor.CLIENT.reset();
+            monitoredLevel = level;
+        }
+        long workStart = System.nanoTime();
+        boolean reverb = BiliConfig.speakerReverbEnabled && RELAYS.values().stream().anyMatch(r -> r.isStarted() && r.canProbeAcoustics(currentListener));
+        if (reverb) {
+            ROOM_BUS.update(ROOM.tick(level, listener, now));
+        } else {
+            clearRooms();
+        }
+        if (BiliConfig.speakerReflectionsEnabled) REFLECTIONS.tick(level, listener, currentListener, now, RELAYS);
+        else REFLECTIONS.clear();
+        Iterator<SpeakerAudioRelay> cursor = acousticCursor;
+        if (!cursor.hasNext()) {
+            cursor = RELAYS.values().iterator();
+            acousticCursor = cursor;
+        }
+        int sampled = 0;
+        for (int seen = 0; seen < 64 && sampled < 4 && cursor.hasNext(); seen++) {
+            if (cursor.next().probeAcoustics(level, listener, currentListener, now)) sampled++;
+        }
+        if (BiliConfig.speakerDiffractionEnabled) {
+            if (!diffractionCursor.hasNext()) diffractionCursor = RELAYS.values().iterator();
+            int advanced = 0;
+            for (int seen = 0; seen < 64 && advanced < 3 && diffractionCursor.hasNext(); seen++) {
+                if (diffractionCursor.next().advanceDiffraction(level, listener, currentListener, now)) advanced++;
+            }
+        }
+        if (reverb) {
+            DOORWAY.begin(level);
+            for (var relay : RELAYS.values()) {
+                var path = relay.diffractionPath();
+                if (path != null && relay.canProbeAcoustics(currentListener))
+                    DOORWAY.offer(path, relay.reflectionPriority(currentListener), listener, now);
+            }
+            DOORWAY_BUS.update(DOORWAY.tick(listener, now));
+            for (var relay : RELAYS.values()) relay.updateDoorwaySend(DOORWAY.sendFor(relay.diffractionPath()));
+        }
+        int demand = REFLECTIONS.demand, audible = REFLECTIONS.playing;
+        if (!BiliConfig.speakerReflectionsEnabled && BiliConfig.speakerDiffractionEnabled) {
+            for (var relay : RELAYS.values()) {
+                if (relay.hasDiffractionPath() && relay.canProbeAcoustics(currentListener)) demand++;
+                audible += relay.playingPathCount();
+            }
+        }
+        if (ReflectionPerformanceMonitor.CLIENT.tick(now, System.nanoTime() - workStart, demand, audible,
+                BiliConfig.speakerReflectionBudget)) OpenALSpatialAudio.applyReflectionBudget();
+    }
+
+    private static void clearRooms() {
+        ROOM.clear();
+        DOORWAY.clear();
+        ROOM_BUS.update(SpeakerRoomResponse.OPEN);
+        DOORWAY_BUS.update(SpeakerRoomResponse.OPEN);
+    }
+
+    static Vec3 listenerPan(Vec3 direction, Vec3 right, Vec3 up, Vec3 forward) {
+        return new Vec3(direction.dot(right), direction.dot(up), direction.dot(forward)).scale(.92);
+    }
+
+    /** 每帧将门洞的世界来向投到摄像机的听者坐标。 */
+    public static void orientDoorway(Camera camera) {
+        Vec3 direction = DOORWAY.direction();
+        if (direction.lengthSqr() < .0001) return;
+        Vec3 front = new Vec3(camera.forwardVector()), up = new Vec3(camera.upVector());
+        DOORWAY_BUS.setPan(listenerPan(direction, front.cross(up), up, front));
+    }
+
+    /** 仅在当前世界监测实体音箱，并忽略暂停及后台限帧。 */
+    public static void recordAcousticFrame(Minecraft client, long now) {
+        if (monitoredLevel != null) ReflectionPerformanceMonitor.CLIENT.frame(now, !paused && client.isWindowActive()
+                ? client.getFramerateLimitTracker().getFramerateLimit() : 0);
+    }
+
+    /** 保留摄像机耳位的双精度坐标，远离世界原点时仍能按采样对齐。 */
+    public static void updateFromEar(Vec3 ear) {
+        updatePositions(new float[]{(float) ear.x, (float) ear.y, (float) ear.z}, ear);
+    }
+
     public static void updatePositions(float[] listenerPos) {
+        updatePositions(listenerPos, null);
+    }
+
+    private static void updatePositions(float[] listenerPos, Vec3 ear) {
         if (listenerPos == null) {
             return;
         }
@@ -156,8 +286,10 @@ public class ClientAudioOutputRegistry {
         float[] currentListenerPos = AudioUtils.copyPos3(listenerPos);
         ClientAudioOutputRegistry.listenerPos = currentListenerPos;
         long nowNanos = System.nanoTime();
-        RELAYS.forEach((outputKey, relay) -> relay.setAreaGain(
-                ClientAreaAudioZoneRegistry.gain(outputKey, nowNanos)));
+        RELAYS.forEach((outputKey, relay) -> {
+            relay.setListenerEar(ear);
+            relay.setAreaGain(ClientAreaAudioZoneRegistry.gain(outputKey, nowNanos));
+        });
         for (AudioEntry entry : OUTPUTS.values()) {
             if (discardIfStaleOutput(entry)) {
                 continue;
@@ -200,10 +332,12 @@ public class ClientAudioOutputRegistry {
                         false,
                         followLocalPlayerFront));
         }
+        ReflectionPerformanceMonitor.CLIENT.finishAudioUpdate();
     }
 
     /** Applies Minecraft's pause transition to OpenAL sources not owned by SoundEngine. */
     public static void setPaused(boolean paused) {
+        if (paused) ReflectionPerformanceMonitor.CLIENT.interrupt();
         ClientAudioOutputRegistry.paused = paused;
         for (AudioEntry entry : OUTPUTS.values()) {
             entry.output().setPaused(paused);
@@ -320,14 +454,15 @@ public class ClientAudioOutputRegistry {
             relay.setAutoMixJoc(autoMixJoc);
             relay.setUserVolume(volume);
             relay.setMaxDistance(maxDistance);
-            registerRelay(consoleElementKey, turntablePos, relay);
+            relay.setSpeakerPos(worldPos);
+            attachRelay(consoleElementKey, turntablePos, relay);
         } else {
             relay.setChannelIndex(channelIndex);
             relay.setAutoMixJoc(autoMixJoc);
             relay.setUserVolume(volume);
             relay.setMaxDistance(maxDistance);
+            relay.setSpeakerPos(worldPos);
         }
-        relay.setSpeakerPos(worldPos);
     }
 
     public static void unregisterConsoleRelay(BlockPos consoleElementKey) {
@@ -364,7 +499,14 @@ public class ClientAudioOutputRegistry {
     public static void registerRelay(BlockPos speakerPos, BlockPos turntablePos, SpeakerAudioRelay relay) {
         if (speakerPos == null || turntablePos == null || relay == null)
             return;
-        relay.setSpeakerPos(AudioUtils.centerFor(speakerPos));
+        relay.setPhysicalSpeaker(speakerPos);
+        relay.setRoomBus(ROOM_BUS);
+        relay.setDoorwayBus(DOORWAY_BUS);
+        attachRelay(speakerPos, turntablePos, relay);
+    }
+
+    /** 在已设置好位置的输出和唱片机之间建立路由。 */
+    private static void attachRelay(BlockPos speakerPos, BlockPos turntablePos, SpeakerAudioRelay relay) {
         relay.setPaused(paused);
         SpeakerAudioRelay old = RELAYS.put(speakerPos, relay);
         RELAY_TURNTABLE.put(speakerPos, turntablePos);
@@ -382,9 +524,73 @@ public class ClientAudioOutputRegistry {
         refreshMainRouteSuppression(turntablePos);
     }
 
+    private static BlockPos previewSource;
+    private static Map<BlockPos, SeatCalibration.Output> previewOutputs = Map.of();
+    private static boolean previewAdjusted, previewTiming;
+
+    /** A/B 仅接管本客户端指定影厅的输出，离开试听页恢复各端点最新收到的设置。 */
+    public static void previewSeatCalibration(BlockPos source, Map<BlockPos, SeatCalibration.Output> outputs, boolean adjusted, boolean alignTime) {
+        clearSeatPreview();
+        previewSource = source;
+        previewAdjusted = adjusted;
+        previewTiming = alignTime;
+        previewOutputs = Map.copyOf(outputs);
+        previewOutputs.forEach((pos, output) -> {
+            var relay = RELAYS.get(pos);
+            if (relay != null && source.equals(RELAY_TURNTABLE.get(pos))) applyPreview(relay, output);
+        });
+    }
+
+    private static void applyPreview(SpeakerAudioRelay relay, @javax.annotation.Nullable SeatCalibration.Output output) {
+        if (output == null) relay.previewCalibration(null);
+        else relay.previewCalibration(previewAdjusted ? output.proposedDb() : 0f,
+                previewAdjusted ? output.proposedDirection() : 0,
+                !previewAdjusted ? 0 : previewTiming ? output.proposedDelayMicros() : output.savedDelayMicros());
+    }
+
+    public static void clearSeatPreview() {
+        previewOutputs.keySet().forEach(pos -> {
+            var relay = RELAYS.get(pos);
+            if (relay != null) relay.previewCalibration(null);
+        });
+        previewSource = null;
+        previewOutputs = Map.of();
+    }
+
+    /** 方块同步和远程端点快照共用同一输出，调节音量时保留正在播放的队列。 */
+    public static void configurePhysicalSpeaker(BlockPos pos, BlockPos source, int channel, float volume,
+            boolean joc, float distance, float db, int seatDelayMicros, int emissionDirection, UUID endpointId, long revision) {
+        if (!source.equals(RELAY_TURNTABLE.get(pos)) || !RELAYS.containsKey(pos)) {
+            clearMachineOverrideForSpeaker(pos);
+            registerRelay(pos, source, new SpeakerAudioRelay());
+        }
+        var relay = RELAYS.get(pos);
+        if (relay != null && relay.acceptEmissionDirection(endpointId, revision, emissionDirection)) {
+            updateRelayConfig(pos, channel, volume, joc, distance);
+            relay.setSeatDelay(seatDelayMicros);
+            relay.setCalibrationDb(db);
+            applyPreview(relay, source.equals(previewSource) ? previewOutputs.get(pos) : null);
+        }
+    }
+
     /** 更新音响 relay 的声道和音量 */
     public static void updateRelayConfig(BlockPos speakerPos, int channelIndex, float volume, boolean autoMixJoc) {
         updateRelayConfig(speakerPos, channelIndex, volume, autoMixJoc, AudioUtils.MAX_AUDIBLE_DISTANCE);
+    }
+
+    /** 统计本客户端已知的同音源实体音响。当前正在编辑的音响由界面计数。 */
+    public static int[] speakerChannelCounts(BlockPos source, BlockPos editing) {
+        int[] counts = new int[SpeakerBlockEntity.CH_COUNT];
+        if (source != null) {
+            RELAY_TURNTABLE.forEach((pos, linked) -> {
+                if (!pos.equals(editing) && isRealWorldKey(pos) && source.equals(linked)) {
+                    SpeakerAudioRelay relay = RELAYS.get(pos);
+                    int channel = relay == null ? -1 : relay.getChannelIndex();
+                    if (channel >= 0 && channel < counts.length) counts[channel]++;
+                }
+            });
+        }
+        return counts;
     }
 
     public static boolean hasRelayAt(BlockPos speakerPos) {
@@ -781,6 +987,21 @@ public class ClientAudioOutputRegistry {
         return relayMillis;
     }
 
+    /** 字幕和投影共享主输出的时钟；仅在主时钟尚未就绪时采样各音箱。 */
+    public static long getAudibleMillis(BlockPos pos) {
+        if (pos == null) return -1L;
+        AudioEntry entry = OUTPUTS.get(pos);
+        long main = mainAudibleMillis(entry);
+        return main >= 0L ? main : getRelayMediaMillis(pos);
+    }
+
+    private static long mainAudibleMillis(AudioEntry entry) {
+        if (entry == null) return -1L;
+        long position = entry.output().getPositionMillis();
+        return position < 0L ? -1L : adjustedAudibleMillis(entry.startOffsetTicks(), position,
+                entry.output().getOutputDelayMillis());
+    }
+
     public static AudioTimeline getAudioTimeline(BlockPos pos) {
         if (pos == null) {
             return AudioTimeline.EMPTY;
@@ -793,11 +1014,7 @@ public class ClientAudioOutputRegistry {
         AudioEntry entry = OUTPUTS.get(key);
         if (entry != null) {
             mainSessionId = entry.playbackSessionId();
-            long positionMillis = entry.output().getPositionMillis();
-            if (positionMillis >= 0L) {
-                mainMillis = adjustedAudibleMillis(entry.startOffsetTicks(), positionMillis,
-                        entry.output().getOutputDelayMillis());
-            }
+            mainMillis = mainAudibleMillis(entry);
             long fedMillis = entry.output().getFedPositionMillis();
             if (fedMillis >= 0L) {
                 mainFedMillis = Math.max(0L, startOffsetMillis(entry.startOffsetTicks()) + fedMillis);
@@ -1010,6 +1227,13 @@ public class ClientAudioOutputRegistry {
         }
         OUTPUTS.clear();
         RELAYS.clear();
+        monitoredLevel = null;
+        ReflectionPerformanceMonitor.CLIENT.reset();
+        clearRooms();
+        diffractionCursor = Collections.emptyIterator();
+        acousticCursor = Collections.emptyIterator();
+        REFLECTIONS.clear();
+        clearSeatPreview();
         RELAY_TURNTABLE.clear();
         CONSOLE_ROUTE_OWNERS.clear();
         listenerPos = null;

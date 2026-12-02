@@ -1,6 +1,12 @@
 # NetMusicCanPlayBili 网络包架构
 
-> 当前协议：NeoForge payload registrar `7`，短命名空间 `ncpb`。共 **43 个本地 payload**（25 C→S、18 S→C），另有上游 NetMusic 的刻录/播放兼容消息链。
+> 当前使用 NeoForge payload registrar `16` 和短命名空间 `ncpb`。共 **51 个本地 payload**（30 C→S、21 S→C），另有上游 NetMusic 的刻录/播放兼容消息链。
+
+两点框选使用 `ProjectorFramePacket`。服务端在玩家靠近设备时记录本次编辑目标，提交时复查权限、维度、设备实例和选区尺寸。取消会清除本次编辑目标。手持新设备时，两角先保存在客户端。选定安装格后，`ProjectorPlacementPacket` 为下一次原版放置登记幕布和请求号，服务端在事务提交后用 `ProjectorPlacementResult` 确认。放置被拒时玩家可以保留选区重试。
+
+音源面板用 `SpeakerDeploymentRequest` 选择预设或结束引导。正常放置事务完成后，服务端给音响写入音源和声道。`SpeakerDeploymentStatus` 推送已就绪的声位、影院银幕和是否需要显示完成页。完成页通过 `SpeakerDeploymentChoice` 提交保留或结束指导，服务端复查当前音源、预设和实际声位后保存选择。拆除、解绑或改声道都会重新核对进度，区块卸载保留进度。
+
+座位校准通过 `SpeakerCalibrationRequest` 发送选座、测量、保存、清除或取消意图。`SpeakerCalibrationStatus` 将对应会话的试听电平、建议朝向和每台音箱原有及拟用的延时送回发起者。`APPLY_TIME` 同时应用测得的时间补偿，`APPLY` 保留已有延时。服务端复核音源身份及各端点版本后提交，随后通过方块同步或 `AudioEndpointSnapshotPacket` 把电平、朝向和微秒补偿送给听众。延时通过 VarInt 编码，旧存档默认零补偿。端点快照用四字节传递箱体朝向。低三字节记录网罩法线，高字节记录两枚轴销连线的方位。旧存档只有法线时先按正立箱体还原，方块加载后会补上轴销方位。玩家重新瞄准或结构发生旋转、镜像时更新端点版本，远端听众可直接沿用正在播放的音频队列。
 
 ```mermaid
 flowchart LR
@@ -22,9 +28,9 @@ flowchart LR
         C_CD["上游刻录 UI Mixin<br/>异步解析 B 站信息"]:::upstream
     end
 
-    subgraph C2S["② C → S：25 个本地请求包"]
+    subgraph C2S["② C → S：30 个本地请求包"]
         direction TB
-        P_CFG["配置/控制（11）<br/>ModernTurntableControlPacket · LiveStreamerControlPacket<br/>LyricProjectorConfigPacket · SpeakerConfigPacket<br/>VideoProjectorConfigPacket · HolographicGlassesConfigPacket<br/>ControlConsoleConfigPacket · ControlConsoleAccessPacket<br/>ControlConsoleEditLeasePacket · ControlConsoleConsumerLeasePacket<br/>ClearEquippedBindingPacket *"]:::c2s
+        P_CFG["配置/控制（16）<br/>ModernTurntableControlPacket · LiveStreamerControlPacket<br/>LyricProjectorConfigPacket · SpeakerConfigPacket · ProjectorFramePacket · ProjectorPlacementPacket<br/>SpeakerDeploymentRequest · SpeakerDeploymentChoice · SpeakerCalibrationRequest<br/>VideoProjectorConfigPacket · HolographicGlassesConfigPacket<br/>ControlConsoleConfigPacket · ControlConsoleAccessPacket<br/>ControlConsoleEditLeasePacket · ControlConsoleConsumerLeasePacket<br/>ClearEquippedBindingPacket *"]:::c2s
         P_TOOL["媒体工具（3）<br/>MediaToolConfirmBindingPacket<br/>MediaToolClearBindingPacket<br/>MediaToolReportPacket"]:::c2s
         P_WL["白名单（1）<br/>WhitelistReviewActionPacket<br/>REMOVE 备注 / COMMENT 评论"]:::c2s
         P_MP4["MP4（6）<br/>MP4StatePacket · MP4PlaybackControlPacket<br/>MP4PlaybackRetryPacket · MP4PlaybackEndPacket<br/>MP4EnsureDeviceIdPacket · MP4EnsureInventoryDeviceIdPacket"]:::c2s
@@ -45,9 +51,10 @@ flowchart LR
         S_SCOPE["Pad 地图世界作用域<br/>PadMapScopeSavedData<br/>玩家登录时推送"]:::server
     end
 
-    subgraph S2C["⑤ S → C：18 个本地回包/广播包"]
+    subgraph S2C["⑤ S → C：21 个本地回包/广播包"]
         direction TB
         R_AUDIO["音频/区域（3）<br/>ModernTurntableStopPacket<br/>AudioEndpointSnapshotPacket · AreaAudioListenerPacket"]:::s2c
+        R_DEPLOY["部署与安装结果（3）<br/>SpeakerDeploymentStatus · SpeakerCalibrationStatus · ProjectorPlacementResult"]:::s2c
         R_CONSOLE["中控台结果（3）<br/>ControlConsoleEditLeaseResultPacket<br/>ControlConsoleConsumerLeaseResultPacket<br/>ControlConsoleConfigResultPacket"]:::s2c
         R_ID["身份（3）<br/>MP4DeviceIdPacket<br/>MP4InventoryDeviceIdPacket<br/>MP4ContainerDeviceIdPacket *"]:::s2c
         R_STATE["权威镜像（2）<br/>MP4DeviceStateMirrorPacket<br/>PadStateMirrorPacket"]:::s2c
@@ -58,6 +65,7 @@ flowchart LR
 
     subgraph CLIENT_STATE["⑥ 客户端最终落点"]
         direction TB
+        D_DEPLOY["预设场景与音响部署 HUD"]:::client
         D_BLOCK["方块实体同步状态 / 装备 ItemStack"]:::client
         D_MP4["MP4Client<br/>device state · queue · headphone link"]:::client
         D_PAD["PadClient 文档缓存"]:::client
@@ -94,6 +102,7 @@ flowchart LR
     GATE --> S_PAD
     GATE --> S_MEDIA
 
+    S_BLOCK --> R_DEPLOY --> D_DEPLOY
     S_BLOCK --> R_CONSOLE
     S_MEDIA --> R_AUDIO
     S_ID --> R_ID

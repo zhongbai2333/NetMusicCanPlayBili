@@ -60,6 +60,8 @@ public class LiveStreamerScreen extends BlackGoldScreen {
                 Component.translatable("gui.net_music_can_play_bili.live_streamer.stop"),
                 btn -> sendControl(LiveStreamerControlPacket.Action.STOP), TEXT_SECONDARY);
         addRenderableWidget(stopButton);
+        addRenderableWidget(new BlackGoldButton(bx + (BOX_W - 100) / 2, by + boxH() - 49, 100, 18,
+                SpeakerDeploymentHud.text("entry"), b -> minecraft.setScreen(new SpeakerPresetScreen(this, blockPos)), GOLD));
 
         // 拖动只更新本地预览，松手一次性下发；文本框仅在用户主动输入时下发。
         // （applyValue 会回写联动文本框，若 responder 直接发包会变成拖动期间每帧一包。）

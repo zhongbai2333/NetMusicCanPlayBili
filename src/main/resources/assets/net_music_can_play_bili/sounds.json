@@ -1,0 +1,8 @@
+{
+  "speaker_test_noise": {
+    "sounds": [{"name": "net_music_can_play_bili:speaker_test_noise", "preload": true}]
+  },
+  "speaker_test_bass": {
+    "sounds": [{"name": "net_music_can_play_bili:speaker_test_bass", "preload": true}]
+  }
+}

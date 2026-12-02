@@ -67,6 +67,8 @@ public class ModernTurntableScreen extends BlackGoldScreen {
         int bx = boxX(), by = boxY();
         int progressY = by + T_HEADER_H + 56;
         int controlsY = by + T_BOX_H - BTN_H - 18;
+        addRenderableWidget(new BlackGoldButton(bx + 7, by + 5, 84, 18, SpeakerDeploymentHud.text("entry"),
+                b -> minecraft.setScreen(new SpeakerPresetScreen(this, blockPos)), GOLD));
 
         progressSlider = addRenderableWidget(
                 new ProgressSlider(bx + PAD, progressY, T_BOX_W - PAD * 2, 18));

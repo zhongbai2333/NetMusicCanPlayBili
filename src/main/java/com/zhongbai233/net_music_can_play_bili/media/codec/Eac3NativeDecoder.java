@@ -63,23 +63,8 @@ public class Eac3NativeDecoder implements AutoCloseable {
      * @return float PCM [sample][channel]，通常为 1536×6 (5.1)；失败返回 null
      */
     public float[][] decodeFrame(byte[] ec3Frame) {
-        if (!nativeAvailable)
-            return null;
-        if (!ensureOpen())
-            return null;
-
-        // JNI 层返回 planar PCM: [channel][sample]；上层播放器沿用 [sample][channel]。
-        float[][] planar = Eac3Jni.decode(handle, ec3Frame, 0, ec3Frame.length);
-        if (planar == null) {
-            if (decodeFailures++ < 3) {
-                LOGGER.warn("Eac3Native decode 失败 (连续 {} 次)", decodeFailures);
-            }
-            return null;
-        }
-
-        decodeFailures = 0;
-        totalFrames++;
-
+        float[][] planar = decodePlanarFrame(ec3Frame);
+        if (planar == null) return null;
         int channels = planar.length;
         int samples = channels > 0 ? planar[0].length : 0;
         float[][] pcm = new float[samples][channels];
@@ -93,6 +78,29 @@ public class Eac3NativeDecoder implements AutoCloseable {
             }
         }
 
+        return pcm;
+    }
+
+    /** 保留 FFmpeg 的平面声道布局，供空间混音直接使用。 */
+    public float[][] decodePlanarFrame(byte[] ec3Frame) {
+        if (!nativeAvailable)
+            return null;
+        if (!ensureOpen())
+            return null;
+
+        float[][] planar = Eac3Jni.decode(handle, ec3Frame, 0, ec3Frame.length);
+        if (planar == null) {
+            if (decodeFailures++ < 3) {
+                LOGGER.warn("Eac3Native decode 失败 (连续 {} 次)", decodeFailures);
+            }
+            return null;
+        }
+
+        decodeFailures = 0;
+        totalFrames++;
+
+        int channels = planar.length;
+        int samples = channels > 0 ? planar[0].length : 0;
         if (samples != lastNbSamples || channels != lastNbChannels) {
             LOGGER.debug("Eac3Native 解码: {}samples × {}ch (FFmpeg {})",
                     samples, channels, ffmpegVersion);
@@ -100,7 +108,7 @@ public class Eac3NativeDecoder implements AutoCloseable {
             lastNbChannels = channels;
         }
 
-        return pcm;
+        return planar;
     }
 
     /** 重置解码器状态（seek / 切歌后调用）。 */

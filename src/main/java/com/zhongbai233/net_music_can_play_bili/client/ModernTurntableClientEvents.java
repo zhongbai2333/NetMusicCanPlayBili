@@ -1,9 +1,13 @@
 package com.zhongbai233.net_music_can_play_bili.client;
 
+import com.zhongbai233.net_music_can_play_bili.gui.SpeakerDeploymentHud;
+import com.zhongbai233.net_music_can_play_bili.gui.SpeakerCalibrationScreen;
+
 import com.mojang.logging.LogUtils;
 import com.zhongbai233.net_music_can_play_bili.client.renderer.LyricProjectorRenderer;
 import com.zhongbai233.net_music_can_play_bili.client.renderer.ModernTurntableRenderer;
-import com.zhongbai233.net_music_can_play_bili.client.renderer.SpeakerRenderer;
+import com.zhongbai233.net_music_can_play_bili.client.renderer.ProjectorLens;
+import com.zhongbai233.net_music_can_play_bili.client.renderer.SpeakerModelDefinition;
 import com.zhongbai233.net_music_can_play_bili.client.renderer.VideoProjectorRenderer;
 import com.zhongbai233.net_music_can_play_bili.client.renderer.ControlConsoleRenderer;
 import com.zhongbai233.net_music_can_play_bili.client.renderer.gui.HolographicPreviewPipRenderState;
@@ -37,6 +41,8 @@ public final class ModernTurntableClientEvents {
 
     public static void register(IEventBus modEventBus) {
         modEventBus.addListener(ModernTurntableClientEvents::registerRenderers);
+        modEventBus.addListener(ProjectorLens::registerModels);
+        modEventBus.addListener(SpeakerModelDefinition::register);
         modEventBus.addListener(CuriosHeadGearLayer::register);
         modEventBus.addListener(PadArmPoses::register);
         modEventBus.addListener(ModernTurntableClientEvents::registerPictureInPictureRenderers);
@@ -45,6 +51,18 @@ public final class ModernTurntableClientEvents {
         modEventBus.addListener(YuvVideoRenderTypes::registerPipelines);
         NeoForge.EVENT_BUS.addListener(ModernTurntableClientEvents::onClientLogout);
         NeoForge.EVENT_BUS.addListener(ModernTurntableClientEvents::onRenderFrame);
+        NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.HIGHEST, SpeakerCalibrationScreen::use);
+        NeoForge.EVENT_BUS.addListener(ProjectorFrameSelection::onInteraction);
+        NeoForge.EVENT_BUS.addListener(ProjectorFrameSelection::mountingInteraction);
+        NeoForge.EVENT_BUS.addListener(ProjectorFrameSelection::onScroll);
+        NeoForge.EVENT_BUS.addListener(ProjectorFrameSelection::onTick);
+        NeoForge.EVENT_BUS.addListener(ProjectorFrameSelection::onOpening);
+        NeoForge.EVENT_BUS.addListener(ProjectorFrameSelection::onHud);
+        NeoForge.EVENT_BUS.addListener(SpeakerDeploymentHud::render);
+        NeoForge.EVENT_BUS.addListener(SpeakerDeploymentHud::tick);
+        NeoForge.EVENT_BUS.addListener(SpeakerDeploymentHud::logout);
+        NeoForge.EVENT_BUS.addListener(ProjectorFrameSelection::onGeometry);
+        NeoForge.EVENT_BUS.addListener(ProjectorFrameSelection::onLogout);
         NeoForge.EVENT_BUS.addListener(ControlConsoleRoamingEvents::onClientTick);
         NeoForge.EVENT_BUS.addListener(ControlConsoleRoamingEvents::onMovementInput);
         NeoForge.EVENT_BUS.addListener(ControlConsoleRoamingEvents::onMouseButton);
@@ -81,7 +99,6 @@ public final class ModernTurntableClientEvents {
         event.registerBlockEntityRenderer(ModBlockEntities.MODERN_TURNTABLE.get(), ModernTurntableRenderer::new);
         event.registerBlockEntityRenderer(ModBlockEntities.LYRIC_PROJECTOR.get(), LyricProjectorRenderer::new);
         event.registerBlockEntityRenderer(ModBlockEntities.VIDEO_PROJECTOR.get(), VideoProjectorRenderer::new);
-        event.registerBlockEntityRenderer(ModBlockEntities.SPEAKER.get(), SpeakerRenderer::new);
         event.registerBlockEntityRenderer(ModBlockEntities.CONTROL_CONSOLE.get(), ControlConsoleRenderer::new);
         warmupClientResources();
     }

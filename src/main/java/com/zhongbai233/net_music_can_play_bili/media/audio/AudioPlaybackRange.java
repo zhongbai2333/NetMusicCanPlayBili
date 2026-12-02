@@ -5,6 +5,8 @@ package com.zhongbai233.net_music_can_play_bili.media.audio;
  * server-side session delivery distance.
  */
 public final class AudioPlaybackRange {
+    /** 世界声学约定一格为一米，声速单位为米每秒。 */
+    public static final double SOUND_SPEED = 343;
     public static final float DEFAULT_DISTANCE = 64.0F;
     public static final float MAX_CONFIGURED_DISTANCE = 4096.0F;
     public static final float MAX_RANGE_SCALE = 2.0F;
@@ -106,6 +108,13 @@ public final class AudioPlaybackRange {
 
     public static float clampVolume(float volume) {
         return clamp(volume, 0.0F, MAX_OUTPUT_GAIN);
+    }
+
+    /** 同室晚期声在八格参考位与原混音相接，近处相对直达声更弱，远处的补偿最多为两倍振幅。 */
+    public static float roomSendRatio(float distance) {
+        if (!Float.isFinite(distance)) return 0;
+        float meters = Math.max(SPATIAL_RADIUS, distance);
+        return Math.min(2, (DISTANCE_REFERENCE + meters) / (2 * DISTANCE_REFERENCE));
     }
 
     private static float gain(float distance, Profile profile) {

@@ -1,5 +1,6 @@
 package com.zhongbai233.net_music_can_play_bili.client.debug;
 
+import com.zhongbai233.net_music_can_play_bili.blockentity.ProjectionFrame;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.zhongbai233.net_music_can_play_bili.NetMusicCanPlayBili;
@@ -300,10 +301,10 @@ public final class VideoPlaybackDebugRenderer {
         Vec3 center = new Vec3(pos.getX() + 0.5D + projector.getProjectionDistanceX(),
                 pos.getY() + projector.getProjectionHeight(),
                 pos.getZ() + 0.5D + projector.getProjectionDistanceZ());
-        double halfHeight = 1.35D * Math.abs(projector.getProjectionScale()) * 0.5D;
+        double halfHeight = ProjectionFrame.BASE_HEIGHT * ProjectionFrame.fittedScale(projector.getProjectionScale(), projector.getFrameAspect(), aspect) * 0.5D;
         double halfWidth = halfHeight * Math.max(0.125D, Math.min(8.0D, aspect));
-        double yaw = Math.toRadians(projector.getProjectionYaw());
-        double pitch = Math.toRadians(projector.getProjectionPitch());
+        double yaw = Math.toRadians(projector.billboardYaw());
+        double pitch = Math.toRadians(projector.billboardPitch());
         Vec3 right = new Vec3(Math.cos(yaw) * halfWidth, 0.0D, Math.sin(yaw) * halfWidth);
         Vec3 up = new Vec3(-Math.sin(yaw) * Math.sin(pitch) * halfHeight,
                 Math.cos(pitch) * halfHeight, Math.cos(yaw) * Math.sin(pitch) * halfHeight);

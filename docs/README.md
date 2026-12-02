@@ -21,6 +21,8 @@
 | [发布前人工检查单](testing/manual-release-checklist.md) | 游戏内快速档与完整档验收 |
 | [Bench 场景](bench-feature-coverage.md) | 当前保留的可选场景、启用条件与运行命令 |
 | [网络包架构](network-packet-architecture.md) | 当前本地协议、消息方向与服务端信任边界 |
+| [实体音箱的声音传播与混响](speaker-reflections-design.md) | 地形绕射、地面与墙面反射、分频晚期混响和游戏内录音 |
+| [实体音箱声学修复计划](speaker-acoustics-roadmap.md) | 24 箱性能基线、自动预算、座位延时，以及门洞尾音、80 Hz 分频和墙面散射的回环验收 |
 | [中控台设计](control-console-design.md) | 元素、坐标、权威文档、范围与所有权约束 |
 | [Pad 设计](pad-design.md) | 草稿与锁定副本、点位触发、同步和持久化 |
 | [Scene Editor 集成](scene-editor-publishing.md) | 库版本、公开接口、持久化版本与 JiJ 结构校验 |

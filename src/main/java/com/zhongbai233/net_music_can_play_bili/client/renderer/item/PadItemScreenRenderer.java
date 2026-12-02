@@ -214,7 +214,8 @@ public final class PadItemScreenRenderer {
         float hoverY = PadFocusState.hoverY();
         poseStack.mulPose(Axis.XP.rotationDegrees(hoverY * HOVER_TILT_DEGREES * PadFocusState.progress(1.0F)));
         poseStack.mulPose(Axis.YP.rotationDegrees(hoverX * HOVER_TILT_DEGREES * PadFocusState.progress(1.0F)));
-        HandheldDeviceModel.PAD.submit(player, stack, poseStack, collector, light, halfHeight * 2, SCREEN_FACE_Z_OFFSET);
+        // 边框是镂空的，内沿、可见界面和点击投影都位于同一平面，斜看时也能对齐。
+        HandheldDeviceModel.PAD.submit(player, stack, poseStack, collector, light, halfWidth * 2, halfHeight * 2, screenTextureZ);
         publishProjectedQuad(poseStack.last().pose(), -halfWidth, halfHeight, screenTextureZ, halfWidth,
                 -halfHeight, screenTextureZ);
         collector.submitCustomGeometry(poseStack, RenderTypes.itemCutout(bodyTextureId),

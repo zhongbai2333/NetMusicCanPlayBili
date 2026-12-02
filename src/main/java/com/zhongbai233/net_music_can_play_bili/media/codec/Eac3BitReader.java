@@ -47,11 +47,14 @@ public class Eac3BitReader {
 
     /** 读取变长编码，每组 {@code bits} 个数据位 */
     public int variableBits(int bits) {
-        int value = 0;
+        long value = 0;
         while (true) {
             value += read(bits);
+            if (value > Integer.MAX_VALUE) {
+                throw new IndexOutOfBoundsException("变长字段超出整数范围");
+            }
             if (!readBit()) {
-                return value;
+                return (int) value;
             }
             value = (value + 1) << bits;
         }

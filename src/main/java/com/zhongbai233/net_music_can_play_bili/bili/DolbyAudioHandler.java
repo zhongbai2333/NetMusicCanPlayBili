@@ -1,5 +1,8 @@
 package com.zhongbai233.net_music_can_play_bili.bili;
 
+import com.zhongbai233.net_music_can_play_bili.media.audio.ReflectionPerformanceMonitor;
+import com.zhongbai233.net_music_can_play_bili.client.audio.SpeakerRayDebug;
+import com.zhongbai233.net_music_can_play_bili.blockentity.SpeakerBlockEntity;
 import com.zhongbai233.net_music_can_play_bili.media.audio.AudioUtils;
 
 import com.zhongbai233.net_music_can_play_bili.client.PlaybackLatencyBench;
@@ -32,8 +35,9 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
     private static final float PCM_OUTPUT_GAIN = 1.0f;
     private static final float JOC_OBJECT_OUTPUT_GAIN = 0.20f;
     private static final boolean ENABLE_JOC_OBJECTS = true;
-    private static final double EC3_FRAMES_PER_SECOND = 48000.0 / 1536.0;
-    private static final int MAX_FRAMES_PER_TICK = 8;
+    /** 48 kHz 下保留约 128 ms 的真实 PCM，覆盖游戏短暂的渲染停顿。 */
+    private static final int OUTPUT_LEAD_SAMPLES = 6144;
+    private static final int MAX_UPLOAD_SAMPLES_PER_TICK = 12_288;
     private static final AudioStreamProperties.Dolby PROPERTIES = AudioStreamProperties.dolby();
     private static final int PREBUFFER_FRAMES = PROPERTIES.prebufferFrames();
     private static final boolean MUTE_MAIN_WHEN_RELAYS_CONNECTED = AudioRelayProperties.muteMainWhenConnected();
@@ -44,6 +48,7 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
     private final BlockingQueue<byte[]> rawQueue = new LinkedBlockingQueue<>(RAW_QUEUE_CAPACITY);
     private final BlockingQueue<ProcessedFrame> processedQueue = new LinkedBlockingQueue<>(PROCESSED_QUEUE_CAPACITY);
     private final Eac3JocDecoder jocDecoder = new Eac3JocDecoder();
+    private final QmfFilterBank.ObjectReconstruction reconstruction = new QmfFilterBank.ObjectReconstruction();
     private final float[] forwardToMachine = new float[3];
     private final SpatialFrontSmoother frontSmoother = new SpatialFrontSmoother();
     private final Thread worker;
@@ -58,14 +63,17 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
     private volatile boolean decodeFailed;
     private boolean playbackStarted;
     private volatile boolean paused;
-    private long lastFrameFeedNanos;
-    private double frameBudget;
+    /** 等待解码队列到达的真实节目位置，单位为采样，负数表示正常播放。 */
+    private volatile long catchUpSample = -1;
+    /** 解码线程为完整访问单元累加的采样编号。 */
+    private long decodedSamples;
 
     private volatile OpenALSpatialAudio spatialAudio;
     private volatile boolean initialized;
     private int numBedChannels;
     private int numObjects;
     private float[][] bedPositions;
+    private float[][] relayPositions;
     private float[][] objectPositions;
     private volatile int lastJocSequence = -1;
     private volatile int lastJocAudioObjects;
@@ -80,13 +88,14 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
 
     /** 音响转发目标列表（线程安全） */
     private final java.util.concurrent.CopyOnWriteArrayList<SpeakerAudioRelay> relays = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final SpeakerBedBalance bedBalance = new SpeakerBedBalance();
 
     private int frameCount;
     private int nullPcmCount;
     private volatile int rawQueueHighWater;
     private volatile int processedQueueHighWater;
-    /** 已喂入 OpenAL 的 E-AC-3 帧总数（在 feedOpenAL 中递增） */
-    private long totalFramesFedToOpenAL;
+    /** 最近向主输出提交的媒体采样末尾，用于诊断和物理队列上界。 */
+    private volatile long submittedSamples;
     private boolean didFirstDiag;
     private boolean didFirstDiagSpatial;
     private boolean didFirstPositionDiag;
@@ -110,7 +119,7 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
                     acceptedFrames.incrementAndGet();
                     rawQueueHighWater = Math.max(rawQueueHighWater, rawQueue.size());
                     PlaybackLatencyBench.markAudioQueued(this, "dolby", rawQueue.size(),
-                            totalFramesFedToOpenAL * 1536L, 48000);
+                            submittedSamples, 48000);
                     return true;
                 }
             }
@@ -132,10 +141,10 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
     public void tick(float[] machinePos, float[] listenerPos, long targetRelativeTicks,
             boolean followLocalPlayerFront) {
         tick(machinePos, listenerPos, targetRelativeTicks, followLocalPlayerFront, followLocalPlayerFront);
-        }
+    }
 
-        @Override
-        public void tick(float[] machinePos, float[] listenerPos, long targetRelativeTicks,
+    @Override
+    public void tick(float[] machinePos, float[] listenerPos, long targetRelativeTicks,
             boolean followLocalPlayerFront, boolean muteWorldRelays) {
         if (closed)
             return;
@@ -150,37 +159,59 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
                 return;
             }
             playbackStarted = true;
-            lastFrameFeedNanos = System.nanoTime();
-            frameBudget = MAX_FRAMES_PER_TICK;
             PlaybackLatencyBench.markAudioStarted(this, "dolby", processedQueue.size(),
-                    totalFramesFedToOpenAL * 1536L, 48000);
+                    submittedSamples, 48000);
             for (SpeakerAudioRelay relay : relays) {
                 relay.setHandlerStarted(true);
             }
             LOGGER.debug("Dolby OpenAL 预缓冲完成: {} 帧", processedQueue.size());
         }
-        updateFrameBudget();
-        if (hardFlushIfAhead(targetRelativeTicks)) {
-            frameBudget = Math.min(frameBudget, 1.0D);
+        long played = spatialAudio == null ? submittedSamples : spatialAudio.getConsumedSamples();
+        long target = targetRelativeTicks == Long.MAX_VALUE ? played : Math.max(0L, targetRelativeTicks) * 2400;
+        long lagLimit = SYNC_POLICY.outputLagFlushTicks() * 2400;
+        if (catchUpSample < 0 && lagLimit > 0 && target - played > lagLimit) {
+            catchUpSample = target;
+            if (spatialAudio != null) {
+                spatialAudio.flushQueuedAudio();
+                for (var relay : relays) relay.flushQueuedAudio(played);
+            }
+            presentationEnvelope.reset();
         }
-        if (hardFlushIfOutputLagging(targetRelativeTicks)) {
-            frameBudget = Math.min(frameBudget, 1.0D);
-        }
-        int processed = 0;
-        ProcessedFrame pf;
-        boolean audioAhead = isAheadOfTarget(targetRelativeTicks);
-        if (!audioAhead) {
-            int allowedFrames = allowedFramesForTarget(targetRelativeTicks);
-            while (processed < allowedFrames && (pf = processedQueue.peek()) != null) {
-                FeedResult result = feedOpenAL(pf);
-                if (result == FeedResult.RETRY) {
-                    break;
-                }
+        int balancedChannels = 0;
+        // 只预存即将播放的真实采样，已听位置仍由原生设备报告。解码线程在追赶时继续处理有依赖的帧。
+        long bufferEnd = Math.min(played, target) + OUTPUT_LEAD_SAMPLES;
+        if (catchUpSample >= 0) {
+            // 过期的 PCM 已解码，在一次更新中丢弃即可，无需占用原生音频的上传名额。
+            for (int skipped = 0; skipped < PROCESSED_QUEUE_CAPACITY; skipped++) {
+                var head = processedQueue.peek();
+                if (head == null || head.startSample + head.pcmCh[0].length > catchUpSample) break;
                 processedQueue.poll();
-                processed++;
             }
         }
-        frameBudget = Math.max(0.0, frameBudget - processed);
+        int uploadedSamples = 0;
+        while (uploadedSamples < MAX_UPLOAD_SAMPLES_PER_TICK) {
+            var frame = processedQueue.peek();
+            if (frame == null) break;
+            if (catchUpSample >= 0) {
+                if (frame.startSample + frame.pcmCh[0].length <= catchUpSample) {
+                    processedQueue.poll();
+                    continue;
+                }
+                if (spatialAudio != null) spatialAudio.flushQueuedAudio(frame.startSample);
+                for (var relay : relays) relay.flushQueuedAudio(frame.startSample);
+                submittedSamples = frame.startSample;
+                bufferEnd = Math.min(submittedSamples, target) + OUTPUT_LEAD_SAMPLES;
+                catchUpSample = -1;
+            }
+            if (submittedSamples >= bufferEnd) break;
+            if (!relays.isEmpty() && balancedChannels != frame.pcmCh.length) {
+                balancedChannels = frame.pcmCh.length;
+                bedBalance.update(relays, balancedChannels, listenerPos);
+            }
+            if (feedOpenAL(frame) == FeedResult.RETRY) break;
+            processedQueue.poll();
+            uploadedSamples += frame.pcmCh[0].length;
+        }
 
         if (initialized && spatialAudio != null) {
             if (spatialAudio.isDeviceLost()) {
@@ -196,10 +227,21 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
             updateDrainStatus();
             updateSpatialState(machinePos, listenerPos, followLocalPlayerFront);
         }
+        boolean inputComplete = inputEnded && acceptedFrames.get() == completedFrames.get() && processedQueue.isEmpty();
+        long speakerStart = relays.isEmpty() ? 0 : System.nanoTime();
         // 驱动所有音响 relay（relay 使用自身存储的音响位置，不传 machinePos）
         for (SpeakerAudioRelay relay : relays) {
-            relay.tick(listenerPos, muteWorldRelays);
+            relay.tick(listenerPos, muteWorldRelays, spatialAudio, inputComplete);
         }
+        if (spatialAudio != null) {
+            for (var relay : relays) relay.stageReflections(spatialAudio);
+            spatialAudio.finishSpeakerReflections();
+            if (SpeakerRayDebug.isRecording()) {
+                SpeakerRayDebug.publishDirections(spatialAudio, spatialAudio.playingReflectionDirections());
+                for (var relay : relays) relay.publishReflectionDebug();
+            }
+        }
+        if (speakerStart != 0) ReflectionPerformanceMonitor.CLIENT.audio(System.nanoTime() - speakerStart);
     }
 
     public void finishInput() { inputEnded = true; }
@@ -213,65 +255,16 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
         OpenALSpatialAudio output = spatialAudio;
         long outstanding = Math.max(0L, acceptedFrames.get() - completedFrames.get());
         boolean emptyDecode = inputEnded && outstanding == 0L && processedQueue.isEmpty()
-                && totalFramesFedToOpenAL == 0L && acceptedFrames.get() > 0L;
+                && submittedSamples == 0L && acceptedFrames.get() > 0L;
         cachedDrainStatus = AudioDrainPolicy.status(closed || outputCancelled, decodeFailed || emptyDecode
                 || spatialAudio != null && spatialAudio.isDeviceLost(),
                 inputEnded, paused, initialized && output != null && !output.isDeviceLost(), outstanding,
-                0, rawQueue.size() + processedQueue.size(), output != null && output.isMediaDrained());
+                0, rawQueue.size() + processedQueue.size(), inputEnded && output != null && output.isMediaDrained()
+                        && relays.stream().noneMatch(SpeakerAudioRelay::hasReflectionTail));
     }
 
     public int queuedFrames() {
         return rawQueue.size();
-    }
-
-    private boolean isAheadOfTarget(long targetRelativeTicks) {
-        if (!playbackStarted) {
-            return false;
-        }
-        return SYNC_POLICY.isAhead(getFedPositionTicks(), getPositionTicks(), targetRelativeTicks);
-    }
-
-    private boolean hardFlushIfAhead(long targetRelativeTicks) {
-        if (targetRelativeTicks == Long.MAX_VALUE || !playbackStarted || spatialAudio == null) {
-            return false;
-        }
-        long fedTicks = getFedPositionTicks();
-        long audibleTicks = getPositionTicks();
-        if (SYNC_POLICY.shouldFlushAhead(fedTicks, audibleTicks, targetRelativeTicks)) {
-            long consumedSamples = spatialAudio.flushQueuedAudio();
-            totalFramesFedToOpenAL = Math.max(0L, consumedSamples / 1536L);
-            for (SpeakerAudioRelay relay : relays) {
-                relay.flushQueuedAudio(consumedSamples);
-            }
-            return true;
-        }
-        return false;
-    }
-
-    private boolean hardFlushIfOutputLagging(long targetRelativeTicks) {
-        if (targetRelativeTicks == Long.MAX_VALUE || !playbackStarted || spatialAudio == null) {
-            return false;
-        }
-        long audibleTicks = getPositionTicks();
-        long fedTicks = getFedPositionTicks();
-        long audibleLag = targetRelativeTicks - audibleTicks;
-        if (!SYNC_POLICY.shouldFlushOutputLag(audibleTicks, fedTicks, targetRelativeTicks)) {
-            return false;
-        }
-        long targetFrames = ticksToEc3Frames(Math.max(0L, targetRelativeTicks));
-        spatialAudio.flushQueuedAudio(targetFrames * 1536L);
-        totalFramesFedToOpenAL = targetFrames;
-        for (SpeakerAudioRelay relay : relays) {
-            relay.flushQueuedAudio(targetFrames * 1536L);
-        }
-        LOGGER.warn(
-                "Dolby OpenAL 输出队列落后过多，已丢弃待播放缓冲以追赶: audible={}ticks target={}ticks fed={}ticks lag={}ticks",
-                audibleTicks, targetRelativeTicks, fedTicks, audibleLag);
-        return true;
-    }
-
-    private int allowedFramesForTarget(long targetRelativeTicks) {
-        return SYNC_POLICY.allowedUnits(frameBudget, MAX_FRAMES_PER_TICK, getFedPositionTicks(), targetRelativeTicks);
     }
 
     public List<String> describeSources(float[] machinePos, float[] listenerPos) {
@@ -342,14 +335,11 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
     /** 添加音响转发目标 */
     public void addRelay(SpeakerAudioRelay relay) {
         if (relay != null && !relays.contains(relay)) {
-            relay.setSampleRate(48000); // EC-3 Dolby 固定 48kHz，显式设置以防 relay 默认值被意外覆盖
-            relay.setPaused(paused);
             if (playbackStarted) {
-                long baseline = spatialAudio != null
-                        ? spatialAudio.getConsumedSamples() : totalFramesFedToOpenAL * 1536L;
-                relay.flushQueuedAudio(baseline);
-                relay.setHandlerStarted(true); // 已开始播放时新 relay 立即获得启动信号
+                relay.joinRunningOutput();
             }
+            relay.setSampleRate(48000);
+            relay.setPaused(paused);
             relays.add(relay);
         }
     }
@@ -386,17 +376,9 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
             return -1L;
         }
         OpenALSpatialAudio sa = spatialAudio;
-        long consumed;
-        if (sa != null) {
-            consumed = sa.getConsumedSamples();
-            if (consumed > 0L) {
-                PlaybackLatencyBench.markAudioConsumed(this, "dolby", consumed, 48000);
-                return Math.round(consumed * 1000.0D / 48000.0D);
-            }
-        }
-
-        PlaybackLatencyBench.markAudioConsumed(this, "dolby", totalFramesFedToOpenAL * 1536L, 48000);
-        return Math.round(totalFramesFedToOpenAL * 1536L * 1000.0D / 48000.0D);
+        long consumed = sa == null ? 0L : sa.getConsumedSamples();
+        PlaybackLatencyBench.markAudioConsumed(this, "dolby", consumed, 48000);
+        return Math.round(consumed * 1000.0D / 48000.0D);
     }
 
     /** 已排入 OpenAL 的媒体时间线，用于喂入节流判断，避免把输出端固定延迟误判成音频落后。 */
@@ -409,7 +391,7 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
         if (!playbackStarted) {
             return -1L;
         }
-        return Math.round(totalFramesFedToOpenAL * 1536L * 1000.0D / 48000.0D);
+        return Math.round(submittedSamples * 1000.0D / 48000.0D);
     }
 
     public long getOutputDelayMillis() {
@@ -430,8 +412,7 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
         rawQueue.clear();
         processedQueue.clear();
         playbackStarted = false;
-        lastFrameFeedNanos = 0L;
-        frameBudget = 0.0;
+        catchUpSample = -1;
         LifecycleClose.interruptAndJoin(worker);
         if (spatialAudio != null) {
             spatialAudio.cleanup();
@@ -459,9 +440,8 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
         cachedDrainStatus = AudioDrainStatus.CANCELLED;
         playbackStarted = false;
         presentationEnvelope.reset();
-        lastFrameFeedNanos = 0L;
-        frameBudget = 0.0D;
-        totalFramesFedToOpenAL = 0L;
+        catchUpSample = -1;
+        submittedSamples = 0;
         rawQueue.clear();
         processedQueue.clear();
         OpenALSpatialAudio sa = spatialAudio;
@@ -511,8 +491,8 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
 
     private ProcessedFrame decodeOneFrame(Eac3NativeDecoder decoder, byte[] raw) {
         frameCount++;
-        float[][] pcm = decoder.decodeFrame(raw);
-        if (pcm == null) {
+        float[][] pcmCh = decoder.decodePlanarFrame(raw);
+        if (pcmCh == null || pcmCh.length == 0 || pcmCh[0].length == 0) {
             nullPcmCount++;
             if (!didFirstDiag) {
                 didFirstDiag = true;
@@ -520,19 +500,17 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
             }
             return null;
         }
-        PcmStats stats = conditionPcm(pcm);
+        PcmStats stats = conditionPcm(pcmCh);
         lastAudioLevel = clampGain(Math.max(stats.peak() * 0.7f, stats.rms() * 2.2f));
         lastAudioLevelNanos = System.nanoTime();
-        int samples = pcm.length, channels = pcm[0].length;
+        int channels = pcmCh.length, samples = pcmCh[0].length;
+        long startSample = decodedSamples;
+        decodedSamples += samples;
         if (!didFirstDiag) {
             didFirstDiag = true;
             LOGGER.debug("Dolby PCM: {}s×{}ch range=[{},{}] rms={} gated={}", samples, channels, stats.min, stats.max,
                     stats.rms, stats.gated);
         }
-        float[][] pcmCh = new float[channels][samples];
-        for (int i = 0; i < samples; i++)
-            for (int ch = 0; ch < channels; ch++)
-                pcmCh[ch][i] = pcm[i][ch];
         List<byte[]> emdfBlocks = Eac3AtmosParser.findEmdfBlocks(raw);
         Eac3AtmosParser.OamdConfig oamd = null;
         Eac3JocDecoder.JocResult jocResult = null;
@@ -556,6 +534,8 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
                 }
             }
         }
+        // FFmpeg 与 JOC 元数据仍按顺序解码，跳过的输出无需再重建各个对象的 PCM。
+        if (startSample + samples <= catchUpSample) return null;
         int rawObjCount = 0;
         if (ENABLE_JOC_OBJECTS && jocResult != null) {
             int audioObjects = Math.max(0, jocResult.config.objectCount);
@@ -571,19 +551,11 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
             try {
                 objPcmCh = new float[objCount][samples];
                 float gain = jocResult.config.gain;
-                int jocChannels = jocResult.config.channelCount;
-                for (int blk = 0; blk < 6; blk++) {
-                    int off = blk * 256;
-                    float[][] blockPcm = DolbySpatialLayout.buildJocDownmixBlock(
-                            pcmCh, channels, jocChannels, off);
-                    float[][][][] bedQmf = QmfFilterBank.forwardMulti(blockPcm);
-                    float[][][][] objQmf = QmfFilterBank.applyMixingMatrix(
-                            bedQmf, jocResult.interpolatedMatrices, jocChannels, objCount);
-                    float[][] objBlockPcm = QmfFilterBank.inverseMulti(objQmf);
-                    for (int obj = 0; obj < objCount; obj++) {
-                        for (int i = 0; i < 256; i++) {
-                            objPcmCh[obj][off + i] = softClip(objBlockPcm[obj][i] * gain * JOC_OBJECT_OUTPUT_GAIN);
-                        }
+                int[] channelMap = DolbySpatialLayout.channelMapForJoc(channels, jocResult.config.channelCount);
+                reconstruction.reconstruct(pcmCh, channelMap, jocResult.interpolatedMatrices, objPcmCh);
+                for (float[] object : objPcmCh) {
+                    for (int i = 0; i < object.length; i++) {
+                        object[i] = softClip(object[i] * gain * JOC_OBJECT_OUTPUT_GAIN);
                     }
                 }
                 lastJocSequence = jocResult.config.sequence;
@@ -626,7 +598,7 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
             } else
                 LOGGER.debug("Dolby spatial: none (5.1 bed only)");
         }
-        return new ProcessedFrame(pcmCh, objPcmCh, oamd, channels, objCount);
+        return new ProcessedFrame(pcmCh, objPcmCh, oamd, channels, objCount, startSample);
     }
 
     private FeedResult feedOpenAL(ProcessedFrame pf) {
@@ -640,8 +612,10 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
                     ? Math.max(numObjects, targetObjects)
                     : targetObjects;
             OpenALSpatialAudio oldSA = spatialAudio;
-            if (oldSA != null)
+            if (oldSA != null) {
+                if (!oldSA.isDeviceLost() && !oldSA.isMediaDrained()) return FeedResult.RETRY;
                 oldSA.cleanup();
+            }
             OpenALSpatialAudio next = new OpenALSpatialAudio();
             if (!next.init(chs, newObjectCapacity)) {
                 next.cleanup();
@@ -649,12 +623,14 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
                 initialized = false;
                 return FeedResult.DROP;
             }
+            if (pf.startSample > 0) next.flushQueuedAudio(pf.startSample);
             next.setPaused(paused);
             spatialAudio = next;
             PlaybackLatencyBench.markAudioOpenAlInitialized(this, "dolby", 48000);
             numBedChannels = chs;
             numObjects = newObjectCapacity;
             bedPositions = DolbySpatialLayout.computeBedPositions(chs, SPATIAL_RADIUS);
+            relayPositions = DolbySpatialLayout.computeRelayPositions(bedPositions, SPATIAL_RADIUS);
             objectPositions = new float[newObjectCapacity][3];
             if (oldObjectPositions != null) {
                 for (int i = 0; i < Math.min(oldObjectPositions.length, objectPositions.length); i++) {
@@ -671,13 +647,13 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
         if (pf.oamd != null)
             updateObjectOffsets(pf.oamd);
         float[][] pc = pf.pcmCh;
-        if (!sa.updateFrame(pc, pf.objPcmCh, 6)) {
+        if (!sa.updateFrame(pc, pf.objPcmCh, pc[0].length / 256)) {
             return FeedResult.RETRY;
         }
-        totalFramesFedToOpenAL++;
-        PlaybackLatencyBench.markAudioFed(this, "dolby", 1, totalFramesFedToOpenAL * 1536L,
+        submittedSamples = pf.startSample + pc[0].length;
+        PlaybackLatencyBench.markAudioFed(this, "dolby", 1, submittedSamples,
                 processedQueue.size(), 48000);
-        feedRelays(pf);
+        feedRelays(pf, sa);
         return FeedResult.FED;
     }
 
@@ -691,112 +667,61 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
      * 拆分声道转发；开启“融合未分配声道”的音响会额外接收未被其它音响领取的
      * bed 声道和 JOC 对象音频，避免 Atmos/JOC 对象在单独音响模式下丢失。
      */
-    private void feedRelays(ProcessedFrame pf) {
+    private void feedRelays(ProcessedFrame pf, OpenALSpatialAudio output) {
         if (relays.isEmpty() || pf == null || pf.pcmCh == null || pf.pcmCh.length == 0) {
             return;
         }
-        List<SpeakerAudioRelay> mixTargets = autoMixTargets(pf.pcmCh.length);
-        int mixTargetCount = mixTargets.size();
-
-        for (SpeakerAudioRelay relay : relays) {
-            float[] mixed = SpeakerChannelMixer.baseMix(pf.pcmCh, relay.getChannelIndex());
-            if (mixed == null) {
-                continue;
-            }
-            if (!relay.isAutoMixJoc() || mixTargetCount == 0) {
-                relay.feedChannel(mixed);
-                continue;
-            }
-            mixUnassignedBedChannels(mixed, pf.pcmCh, relay, mixTargets, mixTargetCount);
-            mixJocObjects(mixed, pf.objPcmCh, relay, mixTargets, mixTargetCount);
-            relay.feedMono(mixed);
+        var outputs = List.copyOf(relays);
+        var targets = autoMixTargets(pf.pcmCh.length, outputs);
+        if (bedBalance.hasCrossover())
+            targets.removeIf(relay -> relay.getChannelIndex() == SpeakerBlockEntity.CH_LFE && bedBalance.manages(relay));
+        float[][] mixes = new float[outputs.size()][];
+        float[][] targetPcm = new float[targets.size()][];
+        int target = 0;
+        for (int i = 0; i < outputs.size(); i++) {
+            var relay = outputs.get(i);
+            mixes[i] = relay.mixBed(pf.pcmCh, bedBalance.gainFor(relay));
+            if (target < targets.size() && targets.get(target) == relay) targetPcm[target++] = mixes[i];
         }
+        if (!targets.isEmpty())
+            routeUnassigned(pf.pcmCh, pf.objPcmCh, bedPositions, objectPositions, relayPositions, outputs, targets, targetPcm);
+        for (int i = 0; i < outputs.size(); i++) {
+            if (mixes[i] == null) continue;
+            var relay = outputs.get(i);
+            relay.alignFirstBlock(output, pf.pcmCh[0].length);
+        }
+        bedBalance.feed(outputs, mixes, pf.pcmCh.length, pf.pcmCh[0].length);
     }
 
-    private List<SpeakerAudioRelay> autoMixTargets(int channelCount) {
+    static List<SpeakerAudioRelay> autoMixTargets(int channelCount, List<SpeakerAudioRelay> outputs) {
         List<SpeakerAudioRelay> targets = new ArrayList<>();
-        for (SpeakerAudioRelay relay : relays) {
+        for (var relay : outputs) {
             int ch = relay.getChannelIndex();
-            if (relay.isAutoMixJoc()
-                    && SpeakerChannelMixer.primarySourceChannel(ch, channelCount) >= 0) {
-                targets.add(relay);
-            }
+            if (relay.isAutoMixJoc() && !SpeakerChannelMixer.synthesizesBass(ch, channelCount)
+                    && SpeakerChannelMixer.primarySourceChannel(ch, channelCount) >= 0) targets.add(relay);
         }
         return targets;
     }
 
-    private void mixUnassignedBedChannels(float[] mixed, float[][] pcmCh,
-            SpeakerAudioRelay relay, List<SpeakerAudioRelay> targets, int targetCount) {
-        int relayChannel = relay.getChannelIndex();
-        for (int ch = 0; ch < pcmCh.length; ch++) {
-            if (SpeakerChannelMixer.isSourceClaimed(ch, pcmCh.length, relays)) {
-                continue;
-            }
-            int targetIndex = nearestRelayIndexForBedChannel(ch, targets);
-            if (targetIndex < 0 || targets.get(targetIndex) != relay) {
-                continue;
-            }
-            SpeakerChannelMixer.mixInto(mixed, pcmCh[ch], bedMixGain(ch, relayChannel, targetCount));
+    /** 一帧只为每个未领取的声床或移动对象寻址一次，按原顺序叠加到获选音箱的独立 PCM。 */
+    static void routeUnassigned(float[][] beds, float[][] objects, float[][] bedPositions, float[][] objectPositions,
+                                float[][] relayPositions, List<SpeakerAudioRelay> outputs, List<SpeakerAudioRelay> targets,
+                                float[][] targetPcm) {
+        for (int ch = 0; ch < beds.length; ch++) {
+            if (SpeakerChannelMixer.isSourceClaimed(ch, beds.length, outputs)) continue;
+            int target = DolbySpatialLayout.nearestRelayIndex(bedPositions[ch], relayPositions, targets);
+            if (target >= 0) SpeakerChannelMixer.mixInto(targetPcm[target], beds[ch],
+                    bedMixGain(ch, targets.get(target).getChannelIndex(), targets.size()));
+        }
+        if (objects == null || targets.isEmpty()) return;
+        for (int i = 0; i < objects.length; i++) {
+            float[] pos = objectPositions != null && i < objectPositions.length ? objectPositions[i] : null;
+            int target = pos == null ? i % targets.size() : DolbySpatialLayout.nearestRelayIndex(pos, relayPositions, targets);
+            if (target >= 0) SpeakerChannelMixer.mixInto(targetPcm[target], objects[i], .85f);
         }
     }
 
-    private void mixJocObjects(float[] mixed, float[][] objPcmCh, SpeakerAudioRelay relay,
-            List<SpeakerAudioRelay> targets, int targetCount) {
-        if (objPcmCh == null || objPcmCh.length == 0) {
-            return;
-        }
-        for (int obj = 0; obj < objPcmCh.length; obj++) {
-            int targetIndex = nearestRelayIndexForObject(obj, targets);
-            if (targetIndex < 0 || targets.get(targetIndex) != relay) {
-                continue;
-            }
-            SpeakerChannelMixer.mixInto(mixed, objPcmCh[obj], objectMixGain(targetCount));
-        }
-    }
-
-    private int nearestRelayIndexForBedChannel(int bedChannel, List<SpeakerAudioRelay> targets) {
-        float[] source = channelPosition(bedChannel);
-        int best = -1;
-        float bestScore = Float.MAX_VALUE;
-        for (int i = 0; i < targets.size(); i++) {
-            int logicalChannel = targets.get(i).getChannelIndex();
-            float score = positionDistanceSquared(source, channelPosition(logicalChannel));
-            if (score < bestScore) {
-                bestScore = score;
-                best = i;
-            }
-        }
-        return best;
-    }
-
-    private int nearestRelayIndexForObject(int obj, List<SpeakerAudioRelay> targets) {
-        float[] source = objectPositions != null && obj >= 0 && obj < objectPositions.length
-                ? objectPositions[obj]
-                : null;
-        if (source == null) {
-            return targets.isEmpty() ? -1 : obj % targets.size();
-        }
-        int best = -1;
-        float bestScore = Float.MAX_VALUE;
-        for (int i = 0; i < targets.size(); i++) {
-            int logicalChannel = targets.get(i).getChannelIndex();
-            float score = positionDistanceSquared(source, channelPosition(logicalChannel));
-            if (score < bestScore) {
-                bestScore = score;
-                best = i;
-            }
-        }
-        return best;
-    }
-
-    private float[] channelPosition(int channelIndex) {
-        if (bedPositions != null && channelIndex >= 0 && channelIndex < bedPositions.length) {
-            return bedPositions[channelIndex];
-        }
-        return approximateChannelPosition(channelIndex);
-    }
-
-    private float bedMixGain(int sourceChannel, int targetChannel, int targetCount) {
+    private static float bedMixGain(int sourceChannel, int targetChannel, int targetCount) {
         if (sourceChannel == 3) {
             return 0.45f / Math.max(1, targetCount); // LFE 低频无方向性，降低融合量防止轰头
         }
@@ -804,57 +729,6 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
             return 0.35f; // 避免把全频内容过量塞进 LFE 音响
         }
         return 0.65f;
-    }
-
-    private float objectMixGain(int targetCount) {
-        return 0.85f;
-    }
-
-    private static float positionDistanceSquared(float[] a, float[] b) {
-        if (a == null || b == null) {
-            return Float.MAX_VALUE;
-        }
-        float dx = a[0] - b[0];
-        float dy = a[1] - b[1];
-        float dz = a[2] - b[2];
-        return dx * dx + dy * dy + dz * dz;
-    }
-
-    private static float[] approximateChannelPosition(int channelIndex) {
-        float[][] positions = {
-                { -0.50f, 0.0f, 0.86f }, // L
-                { 0.50f, 0.0f, 0.86f }, // R
-                { 0.00f, 0.0f, 1.00f }, // C
-                { 0.00f, 0.0f, 0.00f }, // LFE
-                { -1.00f, 0.0f, 0.00f }, // Ls
-                { 1.00f, 0.0f, 0.00f }, // Rs
-                { -0.50f, 0.0f, -0.86f }, // Lrs/BL
-                { 0.50f, 0.0f, -0.86f }, // Rrs/BR
-                { -0.50f, 1.0f, 0.86f }, // Ltf
-                { 0.50f, 1.0f, 0.86f }, // Rtf
-                { -0.50f, 1.0f, -0.86f }, // Ltr
-                { 0.50f, 1.0f, -0.86f } // Rtr
-        };
-        if (channelIndex >= 0 && channelIndex < positions.length) {
-            return positions[channelIndex];
-        }
-        return positions[2];
-    }
-
-    private void updateFrameBudget() {
-        long now = System.nanoTime();
-        if (lastFrameFeedNanos == 0L) {
-            lastFrameFeedNanos = now;
-            return;
-        }
-        double elapsedSeconds = Math.max(0.0, (now - lastFrameFeedNanos) / 1_000_000_000.0);
-        lastFrameFeedNanos = now;
-        frameBudget = Math.min(MAX_FRAMES_PER_TICK, frameBudget + elapsedSeconds * EC3_FRAMES_PER_SECOND);
-    }
-
-    private static long ticksToEc3Frames(long ticks) {
-        long samples = Math.max(0L, ticks) * 2400L;
-        return Math.max(0L, samples / 1536L);
     }
 
     private static PcmStats conditionPcm(float[][] pcm) {
@@ -1012,13 +886,15 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
         final float[][] pcmCh, objPcmCh;
         final Eac3AtmosParser.OamdConfig oamd;
         final int channels, objCount;
+        final long startSample;
 
-        ProcessedFrame(float[][] pc, float[][] oc, Eac3AtmosParser.OamdConfig oa, int ch, int ob) {
+        ProcessedFrame(float[][] pc, float[][] oc, Eac3AtmosParser.OamdConfig oa, int ch, int ob, long startSample) {
             pcmCh = pc;
             objPcmCh = oc;
             oamd = oa;
             channels = ch;
             objCount = ob;
+            this.startSample = startSample;
         }
     }
 

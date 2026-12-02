@@ -1,0 +1,78 @@
+{
+  "credit": "很可能是会说话的狗",
+  "textures": {
+    "particle": "#art",
+    "art": "net_music_can_play_bili:block/devices/speaker"
+  },
+  "elements": [
+    {
+      "from": [
+        7,
+        0.875,
+        7.25
+      ],
+      "to": [
+        9,
+        1.625,
+        14.75
+      ],
+      "faces": {
+        "east": {
+          "uv": [
+            0.25,
+            15.5,
+            2.25,
+            15.75
+          ],
+          "texture": "#art"
+        },
+        "north": {
+          "uv": [
+            2.25,
+            15.5,
+            2.75,
+            15.75
+          ],
+          "texture": "#art"
+        },
+        "west": {
+          "uv": [
+            2.75,
+            15.5,
+            4.75,
+            15.75
+          ],
+          "texture": "#art"
+        },
+        "south": {
+          "uv": [
+            4.75,
+            15.5,
+            5.25,
+            15.75
+          ],
+          "texture": "#art"
+        },
+        "up": {
+          "uv": [
+            2.75,
+            15.5,
+            2.25,
+            13.5
+          ],
+          "texture": "#art"
+        },
+        "down": {
+          "uv": [
+            3.25,
+            13.5,
+            2.75,
+            15.5
+          ],
+          "texture": "#art"
+        }
+      }
+    }
+  ],
+  "parent": "minecraft:block/block"
+}

@@ -490,6 +490,8 @@ tasks.register('platformTest', Test) {
     group = 'verification'
     testClassesDirs = sourceSets.platformTest.output.classesDirs
     classpath = sourceSets.platformTest.runtimeClasspath
+    // 频谱回归使用游戏同版本的 LWJGL 和 OpenAL Soft 回环设备，无需物理声卡。
+    classpath += configurations.runtimeClasspath.filter { it.name ==~ /lwjgl(?:-openal)?-[\d.]+-natives-.+\.jar/ }
     useJUnitPlatform()
     maxHeapSize = '2g'
     jvmArgs "-javaagent:${configurations.mockitoAgent.singleFile}"
@@ -501,6 +503,14 @@ tasks.register('platformTest', Test) {
 
 def productionJarArchive = tasks.named('jar', Jar) {
     from(layout.projectDirectory.file('LICENSE'))
+    from('design/artist-models') {
+        include '*.bbmodel'
+        into 'META-INF/artwork/source'
+    }
+    from('design/artist-models/LICENSE') {
+        into 'META-INF/licenses'
+        rename { 'Device-Art-LGPL-2.0-only.txt' }
+    }
 }.flatMap { it.archiveFile }
 tasks.register('verifyProductionJarHasNoConflictCopies') {
     group = 'verification'

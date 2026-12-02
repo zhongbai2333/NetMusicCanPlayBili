@@ -22,6 +22,8 @@ import org.slf4j.Logger;
 @EventBusSubscriber(value = Dist.CLIENT)
 public final class ClientMediaLifecycleHandler {
     private static final Logger LOGGER = LogUtils.getLogger();
+    // 48 kHz 下每块 256 个样本。高帧率时两块之间无需反复轮询全部原生声源。
+    private static final long AUDIO_PUMP_INTERVAL_NANOS = 5_000_000L;
     private static final long TICK_FALLBACK_AFTER_NANOS = 250_000_000L;
 
     private static volatile long lastFrameUpdateNanos;
@@ -48,6 +50,8 @@ public final class ClientMediaLifecycleHandler {
     public static void onChunkUnload(ChunkEvent.Unload event) {
         if (event.getLevel() instanceof ClientLevel level) {
             var pos = event.getChunk().getPos();
+            ClientAudioOutputRegistry.invalidateReflectionGeometry(level, pos.getMinBlockX(), level.getMinY(), pos.getMinBlockZ(),
+                    pos.getMaxBlockX(), level.getMaxY(), pos.getMaxBlockZ());
             com.zhongbai233.net_music_can_play_bili.client.sync.ClientAiSubtitleRegistry
                     .releaseChunk(pos.x(), pos.z());
             com.zhongbai233.net_music_can_play_bili.client.terrain.TerrainPreviewManager
@@ -59,6 +63,8 @@ public final class ClientMediaLifecycleHandler {
     public static void onChunkLoad(ChunkEvent.Load event) {
         if (event.getLevel() instanceof ClientLevel level) {
             var pos = event.getChunk().getPos();
+            ClientAudioOutputRegistry.invalidateReflectionGeometry(level, pos.getMinBlockX(), level.getMinY(), pos.getMinBlockZ(),
+                    pos.getMaxBlockX(), level.getMaxY(), pos.getMaxBlockZ());
             com.zhongbai233.net_music_can_play_bili.client.terrain.TerrainPreviewManager
                     .markChunkLoaded(level, pos.x(), pos.z());
         }
@@ -75,9 +81,11 @@ public final class ClientMediaLifecycleHandler {
             return;
         }
 
-        Minecraft mc = Minecraft.getInstance();
-        if (updateFromCamera(mc)) {
-            lastFrameUpdateNanos = System.nanoTime();
+        long now = System.nanoTime();
+        ClientAudioOutputRegistry.recordAcousticFrame(Minecraft.getInstance(), now);
+        if (lastFrameUpdateNanos != 0L && now - lastFrameUpdateNanos < AUDIO_PUMP_INTERVAL_NANOS) return;
+        if (updateFromCamera(Minecraft.getInstance())) {
+            lastFrameUpdateNanos = now;
         }
     }
 
@@ -154,14 +162,14 @@ public final class ClientMediaLifecycleHandler {
             return;
         }
         Camera camera = mc.gameRenderer.getMainCamera();
-        if (camera != null && camera.isInitialized()) {
-            Vec3 position = camera.position();
+        Vec3 position = camera != null && camera.isInitialized() ? camera.position()
+                : mc.player != null ? mc.player.getEyePosition() : null;
+        if (position != null) {
             ClientAudioOutputRegistry.updateListenerPosition(new float[] {
                     (float) position.x, (float) position.y, (float) position.z });
-        } else if (mc.player != null) {
-            Vec3 position = mc.player.getEyePosition();
-            ClientAudioOutputRegistry.updateListenerPosition(new float[] {
-                    (float) position.x, (float) position.y, (float) position.z });
+            if (!mc.isPaused()) {
+                ClientAudioOutputRegistry.tickSpeakerAcoustics(mc.level, position, System.nanoTime());
+            }
         }
     }
 
@@ -173,18 +181,13 @@ public final class ClientMediaLifecycleHandler {
         if (camera == null || !camera.isInitialized()) {
             return false;
         }
+        ClientAudioOutputRegistry.orientDoorway(camera);
         updateListener(camera.position());
         return true;
     }
 
     private static void updateListener(Vec3 eye) {
-        float[] listenerPos = new float[] {
-                (float) eye.x,
-                (float) eye.y,
-                (float) eye.z
-        };
-
-        ClientAudioOutputRegistry.updatePositions(listenerPos);
+        ClientAudioOutputRegistry.updateFromEar(eye);
     }
 
     private static void cleanupClientPlayback() {

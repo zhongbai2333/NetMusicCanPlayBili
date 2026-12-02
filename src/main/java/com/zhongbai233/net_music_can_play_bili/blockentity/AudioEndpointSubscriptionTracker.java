@@ -154,7 +154,10 @@ final class AudioEndpointSubscriptionTracker {
     }
 
     record Endpoint(UUID endpointId, long endpointPos, int channelIndex, float volume,
-            boolean autoMixJoc, float maxDistance, long revision) {
+            boolean autoMixJoc, float maxDistance, long revision, float calibrationDb, int emissionDirection, int seatDelayMicros) {
+        Endpoint(UUID id, long pos, int channel, float volume, boolean joc, float distance, long revision) {
+            this(id, pos, channel, volume, joc, distance, revision, 0, 0, 0);
+        }
     }
 
     record Update(boolean subscribed, boolean playbackRecipient, boolean reset, long generation,

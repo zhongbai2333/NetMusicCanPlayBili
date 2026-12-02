@@ -59,7 +59,7 @@ public final class AudioLinkIndex {
 
     public static void upsertSpeakerEndpoint(ServerLevel level, UUID endpointId, BlockPos speakerPos,
             BlockPos sourcePos, int channelIndex, float volume, boolean autoMixJoc,
-            float maxDistance, long revision) {
+            float maxDistance, long revision, float calibrationDb, int emissionDirection, int seatDelayMicros) {
         if (level == null || endpointId == null || speakerPos == null || sourcePos == null) {
             return;
         }
@@ -69,14 +69,14 @@ public final class AudioLinkIndex {
                 .sourceAt(sourcePos).orElse(null);
         AudioPlaybackIndexSavedData.get(level).upsertEndpoint(new AudioPlaybackIndexSavedData.EndpointEntry(
                 endpointId, source != null ? source.sourceId() : "", sourcePos.asLong(), speakerPos.asLong(),
-                channelIndex, volume, autoMixJoc, maxDistance, revision));
+                channelIndex, volume, autoMixJoc, maxDistance, revision, calibrationDb, emissionDirection, seatDelayMicros));
     }
 
     public static PlaybackSourceId ensurePlaybackSourceAt(ServerLevel level, BlockPos sourcePos) {
         if (level == null || sourcePos == null) {
             return null;
         }
-        Object blockEntity = level.getBlockEntity(sourcePos);
+        Object blockEntity = level.hasChunkAt(sourcePos) ? level.getBlockEntity(sourcePos) : null;
         if (blockEntity instanceof ModernTurntableBlockEntity turntable) {
             PlaybackSourceId sourceId = turntable.getPlaybackSourceId();
             registerPlaybackSource(level, sourcePos, sourceId,

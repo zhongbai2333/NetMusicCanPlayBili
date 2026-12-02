@@ -1,5 +1,6 @@
 package com.zhongbai233.net_music_can_play_bili.client.renderer;
 
+import com.zhongbai233.net_music_can_play_bili.blockentity.ProjectionFrame;
 import com.zhongbai233.net_music_can_play_bili.block.VideoProjectorBlock;
 import com.zhongbai233.net_music_can_play_bili.blockentity.ModernTurntableBlockEntity;
 import com.zhongbai233.net_music_can_play_bili.blockentity.VideoProjectorBlockEntity;
@@ -56,6 +57,7 @@ public class VideoProjectorRenderer
         state.projectionYaw = projector.getProjectionYaw();
         state.projectionPitch = projector.getProjectionPitch();
         state.projectionScale = projector.getProjectionScale();
+        state.frameAspect = projector.getFrameAspect();
         state.projectionHeight = projector.getProjectionHeight();
         state.projectionDistanceX = projector.getProjectionDistanceX();
         state.projectionDistanceZ = projector.getProjectionDistanceZ();
@@ -123,6 +125,8 @@ public class VideoProjectorRenderer
     @Override
     public void submit(State state, PoseStack poseStack, SubmitNodeCollector collector,
             CameraRenderState cameraState) {
+        ProjectorLens.VIDEO.submit(state.visible, state.projectionDistanceX, state.projectionHeight,
+                state.projectionDistanceZ, state.lightCoords, poseStack, collector);
         if (!state.visible || state.linkedPos == null || state.projectorPos == null) {
             return;
         }
@@ -138,9 +142,8 @@ public class VideoProjectorRenderer
             return;
         }
 
-        float scale = Math.abs(state.projectionScale);
         float aspect = frame.width() / (float) frame.height();
-        float halfHeight = 1.35F * scale * 0.5F;
+        float halfHeight = ProjectionFrame.BASE_HEIGHT * ProjectionFrame.fittedScale(state.projectionScale, state.frameAspect, aspect) * 0.5F;
         float halfWidth = halfHeight * aspect;
 
         poseStack.pushPose();
@@ -167,23 +170,29 @@ public class VideoProjectorRenderer
 
     @Override
     public AABB getRenderBoundingBox(VideoProjectorBlockEntity blockEntity) {
+        return screenBounds(blockEntity).minmax(new AABB(blockEntity.getBlockPos()));
+    }
+
+    private static AABB screenBounds(VideoProjectorBlockEntity blockEntity) {
         VideoBillboardPreview.ProjectorFrameSnapshot frame =
                 VideoBillboardPreview.currentProjectorDisplayFrame(blockEntity.getBlockPos());
         double aspect = frame.width() > 0 && frame.height() > 0
                 ? frame.width() / (double) frame.height() : 16.0D / 9.0D;
-        aspect = Math.min(RENDER_BOUNDS.maxAspect(), Math.max(1.0D / 8.0D, aspect));
+        aspect = blockEntity.getFrameAspect() > 0 ? blockEntity.getFrameAspect()
+                : Math.min(RENDER_BOUNDS.maxAspect(), Math.max(1.0D / 8.0D, aspect));
         return ProjectorScreenBounds.aroundBlock(blockEntity.getBlockPos(),
                 blockEntity.getProjectionDistanceX(), blockEntity.getProjectionHeight(),
-                blockEntity.getProjectionDistanceZ(), blockEntity.getProjectionYaw(),
-                blockEntity.getProjectionPitch(), blockEntity.getProjectionScale(),
+                blockEntity.getProjectionDistanceZ(), blockEntity.billboardYaw(),
+                blockEntity.billboardPitch(), blockEntity.getProjectionScale(),
                 aspect, RENDER_BOUNDS.margin());
     }
 
     @Override
     public boolean shouldRender(VideoProjectorBlockEntity blockEntity, Vec3 cameraPos) {
         double viewDistance = getViewDistance();
-        return ProjectorScreenBounds.distanceToSqr(getRenderBoundingBox(blockEntity), cameraPos) < viewDistance
-                * viewDistance;
+        double maxDistanceSqr = viewDistance * viewDistance;
+        return ProjectorScreenBounds.distanceToSqr(new AABB(blockEntity.getBlockPos()), cameraPos) < maxDistanceSqr
+                || ProjectorScreenBounds.distanceToSqr(screenBounds(blockEntity), cameraPos) < maxDistanceSqr;
     }
 
     private static void syncActivatedState(VideoProjectorBlockEntity projector, boolean visible) {
@@ -217,6 +226,7 @@ public class VideoProjectorRenderer
         public float projectionYaw;
         public float projectionPitch;
         public float projectionScale;
+        public float frameAspect;
         public float projectionHeight;
         public float projectionDistanceX;
         public float projectionDistanceZ;

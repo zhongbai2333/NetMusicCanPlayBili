@@ -1,5 +1,7 @@
 package com.zhongbai233.net_music_can_play_bili.media.codec;
 
+import java.util.Arrays;
+
 /**
  * 64 子带正交镜像滤波器组，用于 JOC
  *
@@ -21,57 +23,102 @@ public class QmfFilterBank {
     public static final int TIMESLOTS = 4;
     private static final float INV_SQRT_SUBBANDS = 1.0f / (float) Math.sqrt(SUBBANDS);
 
-    /**
-     * 前向 QMF：时域 → 子带域
-     *
-     * @param input 256 个时域 PCM 样本
-     * @return [时隙][子带] 的复数值（实部、虚部交织：[r,i,r,i,...]）
-     */
+    // 分析按子带、合成按样本连续读取；使用 double 保留原变换的乘法和舍入顺序。
+    private static final double[][] ANALYSIS_COS = new double[SUBBANDS][SUBBANDS];
+    private static final double[][] ANALYSIS_SIN = new double[SUBBANDS][SUBBANDS];
+    private static final double[][] SYNTHESIS_COS = new double[SUBBANDS][SUBBANDS];
+    private static final double[][] SYNTHESIS_SIN = new double[SUBBANDS][SUBBANDS];
+
+    static {
+        for (int band = 0; band < SUBBANDS; band++) {
+            for (int n = 0; n < SUBBANDS; n++) {
+                double angle = Math.PI / (2.0 * SUBBANDS) * (2 * band + 1) * (2 * n - (SUBBANDS - 1));
+                ANALYSIS_COS[band][n] = SYNTHESIS_COS[n][band] = Math.cos(angle);
+                ANALYSIS_SIN[band][n] = SYNTHESIS_SIN[n][band] = Math.sin(angle);
+            }
+        }
+    }
+
+    private static void analyzeSlot(float[] input, int offset, float[] bands) {
+        int count = Math.min(SUBBANDS, input.length - offset);
+        for (int band = 0; band < SUBBANDS; band++) {
+            double[] cos = ANALYSIS_COS[band], sin = ANALYSIS_SIN[band];
+            float real = 0, imag = 0;
+            for (int n = 0; n < count; n++) {
+                float x = input[offset + n];
+                real += (float) (x * cos[n]);
+                imag += (float) (x * sin[n]);
+            }
+            bands[2 * band] = real * INV_SQRT_SUBBANDS;
+            bands[2 * band + 1] = imag * INV_SQRT_SUBBANDS;
+        }
+    }
+
+    private static void synthesizeSlot(float[] bands, float[] output, int offset) {
+        int count = Math.min(SUBBANDS, output.length - offset);
+        for (int n = 0; n < count; n++) {
+            double[] cos = SYNTHESIS_COS[n], sin = SYNTHESIS_SIN[n];
+            float sample = 0;
+            for (int band = 0; band < SUBBANDS; band++) {
+                sample += (float) (bands[2 * band] * cos[band] + bands[2 * band + 1] * sin[band]);
+            }
+            output[offset + n] = sample * INV_SQRT_SUBBANDS;
+        }
+    }
+
+    /** 每个解码线程独占的时隙工作区。写完一个对象即复用频谱，只有最终 PCM 进入播放队列。 */
+    public static final class ObjectReconstruction {
+        private float[][] beds = new float[0][];
+        private final float[] mixed = new float[2 * SUBBANDS];
+
+        public void reconstruct(float[][] pcm, int[] channelMap, float[][][][] matrices, float[][] output) {
+            if (output.length == 0) return;
+            if (beds.length != channelMap.length) beds = new float[channelMap.length][2 * SUBBANDS];
+            for (int offset = 0; offset < output[0].length; offset += SUBBANDS) {
+                int slot = (offset / SUBBANDS) % TIMESLOTS;
+                for (int ch = 0; ch < beds.length; ch++) {
+                    analyzeSlot(pcm[channelMap[ch]], offset, beds[ch]);
+                }
+                for (int obj = 0; obj < output.length; obj++) {
+                    Arrays.fill(mixed, 0f);
+                    float[][] weights = matrices[obj][slot];
+                    for (int ch = 0; ch < Math.min(beds.length, weights.length); ch++) {
+                        float[] bed = beds[ch], gains = weights[ch];
+                        for (int band = 0; band < SUBBANDS; band++) {
+                            mixed[2 * band] += bed[2 * band] * gains[band];
+                            mixed[2 * band + 1] += bed[2 * band + 1] * gains[band];
+                        }
+                    }
+                    synthesizeSlot(mixed, output[obj], offset);
+                }
+            }
+        }
+    }
+
+    /** 将一块 PCM 变换为 [时隙][子带][实部、虚部]。 */
     public static float[][][] forward(float[] input) {
         float[][][] result = new float[TIMESLOTS][SUBBANDS][2];
-        // 应用分析滤波器组
+        float[] bands = new float[2 * SUBBANDS];
         for (int ts = 0; ts < TIMESLOTS; ts++) {
-            for (int sb = 0; sb < SUBBANDS; sb++) {
-                float real = 0, imag = 0;
-                for (int n = 0; n < 64; n++) {
-                    int idx = ts * SUBBANDS + n;
-                    if (idx < INPUT_SIZE) {
-                        float x = input[idx];
-                        double angle = Math.PI / (2.0 * SUBBANDS)
-                                * (2 * sb + 1) * (2 * n - (SUBBANDS - 1));
-                        real += (float) (x * Math.cos(angle));
-                        imag += (float) (x * Math.sin(angle));
-                    }
-                }
-                result[ts][sb][0] = real * INV_SQRT_SUBBANDS;
-                result[ts][sb][1] = imag * INV_SQRT_SUBBANDS;
+            analyzeSlot(input, ts * SUBBANDS, bands);
+            for (int band = 0; band < SUBBANDS; band++) {
+                result[ts][band][0] = bands[2 * band];
+                result[ts][band][1] = bands[2 * band + 1];
             }
         }
         return result;
     }
 
-    /**
-     * 逆向 QMF：子带域 → 时域
-     *
-     * @param input [时隙][子带][2] 复数值（实部、虚部）
-     * @return 256 个时域 PCM 样本
-     */
+    /** 将一块复数子带还原为 PCM。 */
     public static float[] inverse(float[][][] input) {
         float[] output = new float[INPUT_SIZE];
-        for (int ts = 0; ts < TIMESLOTS; ts++) {
-            if (ts >= input.length)
-                break;
-            for (int n = 0; n < SUBBANDS; n++) {
-                float sample = 0;
-                for (int sb = 0; sb < SUBBANDS; sb++) {
-                    double angle = Math.PI / (2.0 * SUBBANDS)
-                            * (2 * sb + 1) * (2 * n - (SUBBANDS - 1));
-                    float real = input[ts][sb][0];
-                    float imag = input[ts][sb][1];
-                    sample += (float) (real * Math.cos(angle) + imag * Math.sin(angle));
-                }
-                output[ts * SUBBANDS + n] = sample * INV_SQRT_SUBBANDS;
+        float[] bands = new float[2 * SUBBANDS];
+        for (int ts = 0; ts < Math.min(input.length, TIMESLOTS); ts++) {
+            for (int band = 0; band < SUBBANDS; band++) {
+                bands[2 * band] = input[ts][band][0];
+                bands[2 * band + 1] = input[ts][band][1];
             }
+            synthesizeSlot(bands, output, ts * SUBBANDS);
         }
         return output;
     }

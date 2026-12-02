@@ -8,6 +8,7 @@ import com.zhongbai233.net_music_can_play_bili.item.InvisibleHeadphonesItem;
 import com.zhongbai233.net_music_can_play_bili.item.MP4Item;
 import com.zhongbai233.net_music_can_play_bili.item.PadItem;
 import com.zhongbai233.net_music_can_play_bili.item.MediaManagementToolItem;
+import com.zhongbai233.net_music_can_play_bili.item.ProjectorBlockItem;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.core.component.DataComponents;
@@ -36,11 +37,11 @@ public final class ModItems {
     public static final DeferredItem<BlockItem> MODERN_TURNTABLE = ITEMS.registerSimpleBlockItem("modern_turntable",
             ModBlocks.MODERN_TURNTABLE);
 
-    public static final DeferredItem<BlockItem> LYRIC_PROJECTOR = ITEMS.registerSimpleBlockItem("lyric_projector",
-            ModBlocks.LYRIC_PROJECTOR);
+    public static final DeferredItem<BlockItem> LYRIC_PROJECTOR = ITEMS.registerItem("lyric_projector",
+            properties -> new ProjectorBlockItem(ModBlocks.LYRIC_PROJECTOR.get(), properties));
 
-    public static final DeferredItem<BlockItem> VIDEO_PROJECTOR = ITEMS.registerSimpleBlockItem("video_projector",
-            ModBlocks.VIDEO_PROJECTOR);
+    public static final DeferredItem<BlockItem> VIDEO_PROJECTOR = ITEMS.registerItem("video_projector",
+            properties -> new ProjectorBlockItem(ModBlocks.VIDEO_PROJECTOR.get(), properties));
 
     public static final DeferredItem<BlockItem> SPEAKER = ITEMS.registerSimpleBlockItem("speaker",
             ModBlocks.SPEAKER);

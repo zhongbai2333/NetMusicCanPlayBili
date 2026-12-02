@@ -25,24 +25,29 @@ public final class ClientLinkRegistry {
 
     /** 注册一个链接：来源方块→目标方块 */
     public static void link(BlockPos sourcePos, BlockPos targetPos) {
-        if (sourcePos == null || targetPos == null) {
-            return;
-        }
-        // 一个来源只能指向一个目标；重绑前清除旧目标，避免旧唱片机永久显示“已连接投影仪”。
-        unlink(sourcePos);
-        LINKS.computeIfAbsent(targetPos.immutable(), k -> new CopyOnWriteArraySet<>())
-                .add(sourcePos.immutable());
+        setLink(sourcePos, targetPos, false);
     }
 
     /** 注册一个会接管唱片机头顶字幕的链接。 */
     public static void linkSubtitleProjector(BlockPos sourcePos, BlockPos targetPos) {
-        link(sourcePos, targetPos);
-        SUBTITLE_PROJECTION_LINKS.computeIfAbsent(targetPos.immutable(), k -> new CopyOnWriteArraySet<>())
-                .add(sourcePos.immutable());
+        setLink(sourcePos, targetPos, true);
+    }
+
+    private static synchronized void setLink(BlockPos sourcePos, BlockPos targetPos, boolean subtitle) {
+        if (sourcePos == null || targetPos == null) return;
+        Set<BlockPos> sources = LINKS.get(targetPos);
+        if (sources != null && sources.contains(sourcePos)
+                && SUBTITLE_PROJECTION_LINKS.getOrDefault(targetPos, Set.of()).contains(sourcePos) == subtitle) return;
+        unlink(sourcePos);
+        LINKS.computeIfAbsent(targetPos.immutable(), k -> new CopyOnWriteArraySet<>()).add(sourcePos.immutable());
+        if (subtitle) {
+            SUBTITLE_PROJECTION_LINKS.computeIfAbsent(targetPos.immutable(), k -> new CopyOnWriteArraySet<>())
+                    .add(sourcePos.immutable());
+        }
     }
 
     /** 移除指定来源方块的所有链接 */
-    public static void unlink(BlockPos sourcePos) {
+    public static synchronized void unlink(BlockPos sourcePos) {
         if (sourcePos == null) {
             return;
         }
@@ -51,7 +56,7 @@ public final class ClientLinkRegistry {
     }
 
     /** 移除来源→指定目标的链接 */
-    public static void unlink(BlockPos sourcePos, BlockPos targetPos) {
+    public static synchronized void unlink(BlockPos sourcePos, BlockPos targetPos) {
         Set<BlockPos> sources = LINKS.get(targetPos);
         if (sources != null) {
             sources.remove(sourcePos);
@@ -86,7 +91,7 @@ public final class ClientLinkRegistry {
     }
 
     /** 客户端断连/切世界时清空所有旧世界链接。 */
-    public static void clear() {
+    public static synchronized void clear() {
         LINKS.clear();
         SUBTITLE_PROJECTION_LINKS.clear();
     }

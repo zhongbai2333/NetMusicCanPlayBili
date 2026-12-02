@@ -176,7 +176,7 @@ jobs:
           fi
 
           cp "${jar_path}" "dist/${ARTIFACT_NAME}"
-          sha256sum "dist/${ARTIFACT_NAME}" > "dist/${ARTIFACT_NAME}.sha256"
+          (cd dist && sha256sum "${ARTIFACT_NAME}" > "${ARTIFACT_NAME}.sha256")
 
           echo "jar_path=${jar_path}" >> "$GITHUB_OUTPUT"
 
@@ -276,7 +276,9 @@ jobs:
               }
             }
 
-            let body = "# What's Changed\n\n";
+            const notesPath = `docs/releases/${tag}.md`;
+            const releaseNotes = fs.existsSync(notesPath) ? fs.readFileSync(notesPath, 'utf8').trim() : '';
+            let body = releaseNotes ? `${releaseNotes}\n\n` : "# What's Changed\n\n";
             const zh = { Fix: '修复', Update: '更新', Feature: '新增' };
             let hasEntries = false;
 
@@ -291,7 +293,7 @@ jobs:
               }
             }
 
-            if (!hasEntries) {
+            if (!hasEntries && !releaseNotes) {
               body += "- No labeled closed issues were found for this release window.\n\n";
             }
 

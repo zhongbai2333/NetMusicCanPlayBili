@@ -37,6 +37,21 @@ class AudioPlaybackRangeTest {
     }
 
     @Test
+    void lateRoomCompensationMeetsTheReferenceAndSharesTheAudibleCutoff() {
+        assertEquals(.625f, AudioPlaybackRange.roomSendRatio(2));
+        assertEquals(1f, AudioPlaybackRange.roomSendRatio(8));
+        assertEquals(1.5f, AudioPlaybackRange.roomSendRatio(16));
+        assertEquals(2f, AudioPlaybackRange.roomSendRatio(200));
+        assertEquals(0f, AudioPlaybackRange.roomSendRatio(Float.NaN));
+        assertEquals(AudioPlaybackRange.roomSendRatio(0), AudioPlaybackRange.roomSendRatio(1.5f));
+        for (float d : new float[]{2, 8, 16, 24}) {
+            float direct = AudioPlaybackRange.evaluateSphere(d, 64, 1, true).gain();
+            assertEquals(.5f, direct * AudioPlaybackRange.roomSendRatio(d), .00001f);
+        }
+        assertEquals(0f, AudioPlaybackRange.evaluateSphere(80, 64, 1, true).gain() * AudioPlaybackRange.roomSendRatio(80));
+    }
+
+    @Test
     void zeroVolumeNeverDecodesOrProducesGain() {
         AudioPlaybackRange.SphereResult result = AudioPlaybackRange.evaluateSphere(0.0F, 64.0F, 0.0F, true);
         assertFalse(result.noticeActive());

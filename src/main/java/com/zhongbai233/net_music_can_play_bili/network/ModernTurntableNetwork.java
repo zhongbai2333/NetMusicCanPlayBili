@@ -8,8 +8,16 @@ public final class ModernTurntableNetwork {
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        // Version 7 separates MP4 selection commands from presentation snapshots.
-        PayloadRegistrar registrar = event.registrar("7");
+        // 服务端确认音响部署请求，并把真实声位进度推给发起者。
+        PayloadRegistrar registrar = event.registrar("16");
+        registrar.playToServer(SpeakerCalibrationRequest.TYPE, SpeakerCalibrationRequest.STREAM_CODEC, SpeakerCalibrationRequest::handle);
+        registrar.playToClient(SpeakerCalibrationStatus.TYPE, SpeakerCalibrationStatus.STREAM_CODEC, SpeakerCalibrationStatus::handle);
+        registrar.playToServer(SpeakerDeploymentRequest.TYPE, SpeakerDeploymentRequest.STREAM_CODEC, SpeakerDeploymentRequest::handle);
+        registrar.playToServer(SpeakerDeploymentChoice.TYPE, SpeakerDeploymentChoice.STREAM_CODEC, SpeakerDeploymentChoice::handle);
+        registrar.playToClient(SpeakerDeploymentStatus.TYPE, SpeakerDeploymentStatus.STREAM_CODEC, SpeakerDeploymentStatus::handle);
+        registrar.playToServer(ProjectorFramePacket.TYPE, ProjectorFramePacket.STREAM_CODEC, ProjectorFramePacket::handle);
+        registrar.playToServer(ProjectorPlacementPacket.TYPE, ProjectorPlacementPacket.STREAM_CODEC, ProjectorPlacementPacket::handle);
+        registrar.playToClient(ProjectorPlacementResult.TYPE, ProjectorPlacementResult.STREAM_CODEC, ProjectorPlacementResult::handle);
         registrar.playToServer(MP4PlaybackEndPacket.TYPE, MP4PlaybackEndPacket.STREAM_CODEC,
                 MP4PlaybackEndPacket::handle);
         registrar.playToServer(

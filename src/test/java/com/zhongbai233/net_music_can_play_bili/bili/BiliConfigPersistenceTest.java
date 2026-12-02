@@ -34,7 +34,8 @@ class BiliConfigPersistenceTest {
     void rememberStaticState() {
         original = new Snapshot(BiliApiClient.sessdata, BiliApiClient.webCookie, BiliConfig.dolbyEnabled,
                 BiliConfig.dolbyJocEnabled, BiliConfig.dolbyMaxObjectSources, BiliConfig.stereoCrossfeed,
-                BiliConfig.userAgent, BiliConfig.rotateUserAgent);
+                BiliConfig.userAgent, BiliConfig.rotateUserAgent, BiliConfig.speakerOcclusionEnabled,
+                BiliConfig.speakerReflectionsEnabled, BiliConfig.speakerDiffractionEnabled, BiliConfig.speakerReverbEnabled, BiliConfig.speakerReflectionBudget, BiliConfig.speakerBassManagementEnabled);
     }
 
     @AfterEach
@@ -47,6 +48,12 @@ class BiliConfigPersistenceTest {
         BiliConfig.stereoCrossfeed = original.stereoCrossfeed();
         BiliConfig.userAgent = original.userAgent();
         BiliConfig.rotateUserAgent = original.rotateUserAgent();
+        BiliConfig.speakerOcclusionEnabled = original.speakerOcclusionEnabled();
+        BiliConfig.speakerReflectionsEnabled = original.speakerReflectionsEnabled();
+        BiliConfig.speakerDiffractionEnabled = original.speakerDiffractionEnabled();
+        BiliConfig.speakerReverbEnabled = original.speakerReverbEnabled();
+        BiliConfig.speakerReflectionBudget = original.speakerReflectionBudget();
+        BiliConfig.speakerBassManagementEnabled = original.speakerBassManagementEnabled();
     }
 
     @Test
@@ -69,6 +76,7 @@ class BiliConfigPersistenceTest {
         BiliConfig.dolbyJocEnabled = false;
         BiliConfig.dolbyMaxObjectSources = 17;
         BiliConfig.stereoCrossfeed = 0.25;
+        BiliConfig.speakerOcclusionEnabled = false;
 
         assertTrue(BiliConfig.save(settings));
 
@@ -78,8 +86,89 @@ class BiliConfigPersistenceTest {
         assertFalse(root.has("webCookie"));
         assertFalse(saved.contains("secret-marker"));
         assertEquals(17, root.get("dolbyMaxObjectSources").getAsInt());
+        assertFalse(root.get("speakerOcclusionEnabled").getAsBoolean());
         assertTrue(root.getAsJsonObject("futureSetting").get("preserve").getAsBoolean());
         assertArrayEquals(vaultBefore, Files.readAllBytes(vault));
+    }
+
+    @Test
+    void olderSettingsEnableWorldSpeakerOcclusionAndTheSavedOptOutPersists() throws Exception {
+        Path settings = temporaryDirectory.resolve("settings.json");
+        BiliCredentialStore vault = store(temporaryDirectory.resolve("vault"), "machine-a");
+        BiliCredentialStore.Credentials empty = new BiliCredentialStore.Credentials("", "");
+        Files.writeString(settings, "{}");
+        BiliConfig.speakerOcclusionEnabled = false;
+        BiliConfig.load(settings, vault, empty);
+        assertTrue(BiliConfig.speakerOcclusionEnabled);
+        BiliConfig.speakerOcclusionEnabled = false;
+        assertTrue(BiliConfig.save(settings));
+        BiliConfig.speakerOcclusionEnabled = true;
+        BiliConfig.load(settings, vault, empty);
+        assertFalse(BiliConfig.speakerOcclusionEnabled);
+    }
+
+    @Test
+    void manualAcousticBudgetSurvivesReloadAndOlderSettingsChooseAutomatic() throws Exception {
+        var settings = temporaryDirectory.resolve("settings.json");
+        var vault = store(temporaryDirectory.resolve("vault"), "machine-a");
+        Files.writeString(settings, "{}");
+        BiliConfig.speakerReflectionBudget = 48;
+        BiliConfig.load(settings, vault, NO_RUNTIME_CREDENTIALS);
+        assertEquals(0, BiliConfig.speakerReflectionBudget);
+        BiliConfig.speakerReflectionBudget = 96;
+        assertTrue(BiliConfig.save(settings));
+        BiliConfig.speakerReflectionBudget = 0;
+        BiliConfig.load(settings, vault, NO_RUNTIME_CREDENTIALS);
+        assertEquals(96, BiliConfig.acousticPathLimit());
+        Files.writeString(settings, "{\"speakerReflectionBudget\":250}");
+        BiliConfig.load(settings, vault, NO_RUNTIME_CREDENTIALS);
+        assertEquals(96, BiliConfig.speakerReflectionBudget);
+    }
+
+    @Test
+    void legacySettingsKeepFullRangeMainsAndCinemaCrossoverSurvivesReload() throws Exception {
+        Path settings = temporaryDirectory.resolve("settings.json");
+        var vault = store(temporaryDirectory.resolve("vault"), "machine-a");
+        Files.writeString(settings, "{}");
+        BiliConfig.speakerBassManagementEnabled = true;
+        BiliConfig.load(settings, vault, NO_RUNTIME_CREDENTIALS);
+        assertFalse(BiliConfig.speakerBassManagementEnabled);
+        BiliConfig.speakerBassManagementEnabled = true;
+        assertTrue(BiliConfig.save(settings));
+        BiliConfig.speakerBassManagementEnabled = false;
+        BiliConfig.load(settings, vault, NO_RUNTIME_CREDENTIALS);
+        assertTrue(BiliConfig.speakerBassManagementEnabled);
+    }
+
+    @Test
+    void propagationEffectsCanBeDisabledIndependentlyWhileLegacySettingsDefaultOn() throws Exception {
+        Path settings = temporaryDirectory.resolve("settings.json");
+        var vault = store(temporaryDirectory.resolve("vault"), "machine-a");
+        Files.writeString(settings, "{}");
+        BiliConfig.speakerReflectionsEnabled = false;
+        BiliConfig.speakerDiffractionEnabled = false;
+        BiliConfig.speakerReverbEnabled = false;
+        BiliConfig.load(settings, vault, NO_RUNTIME_CREDENTIALS);
+        assertTrue(BiliConfig.speakerReflectionsEnabled);
+        assertTrue(BiliConfig.speakerDiffractionEnabled);
+        assertTrue(BiliConfig.speakerReverbEnabled);
+        BiliConfig.speakerReflectionsEnabled = false;
+        BiliConfig.speakerReverbEnabled = false;
+        assertTrue(BiliConfig.save(settings));
+        BiliConfig.speakerReflectionsEnabled = true;
+        BiliConfig.speakerReverbEnabled = true;
+        BiliConfig.load(settings, vault, NO_RUNTIME_CREDENTIALS);
+        assertFalse(BiliConfig.speakerReflectionsEnabled);
+        assertFalse(BiliConfig.speakerReverbEnabled);
+        assertTrue(BiliConfig.speakerDiffractionEnabled);
+        BiliConfig.speakerDiffractionEnabled = false;
+        BiliConfig.speakerReverbEnabled = true;
+        assertTrue(BiliConfig.save(settings));
+        BiliConfig.speakerDiffractionEnabled = true;
+        BiliConfig.load(settings, vault, NO_RUNTIME_CREDENTIALS);
+        assertFalse(BiliConfig.speakerDiffractionEnabled);
+        assertTrue(BiliConfig.speakerReverbEnabled);
+        assertTrue(BiliConfig.speakerOcclusionEnabled);
     }
 
     @Test
@@ -214,6 +303,8 @@ class BiliConfigPersistenceTest {
     }
 
     private record Snapshot(String sessdata, String webCookie, boolean dolbyEnabled, boolean dolbyJocEnabled,
-            int dolbyMaxObjectSources, double stereoCrossfeed, String userAgent, boolean rotateUserAgent) {
+            int dolbyMaxObjectSources, double stereoCrossfeed, String userAgent, boolean rotateUserAgent,
+            boolean speakerOcclusionEnabled, boolean speakerReflectionsEnabled, boolean speakerDiffractionEnabled,
+            boolean speakerReverbEnabled, int speakerReflectionBudget, boolean speakerBassManagementEnabled) {
     }
 }

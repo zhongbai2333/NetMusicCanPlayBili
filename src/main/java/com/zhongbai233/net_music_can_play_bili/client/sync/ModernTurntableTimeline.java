@@ -126,7 +126,7 @@ public final class ModernTurntableTimeline {
         if (!AUDIO_ANCHORED_LOCAL_TIMELINE || turntablePos == null) {
             return fallback;
         }
-        long audibleMillis = ClientAudioOutputRegistry.getAudioTimeline(turntablePos).audibleMillis();
+        long audibleMillis = ClientAudioOutputRegistry.getAudibleMillis(turntablePos);
         if (audibleMillis < 0L) {
             return fallback;
         }

@@ -128,8 +128,10 @@ final class VideoPlaybackPresentation {
             }
         }
         boolean holographicVisible = owner.hasHolographicTurntableConsumer();
+        boolean previouslyVisible = owner.prewarmVisible;
         markVisibility(renderable || holographicVisible, prewarm || holographicVisible);
-        owner.pumpUploadOnRenderThread();
+        // 每帧开始时已经推进纹理。仅在本帧刚重获可见性时补做一次。
+        if (!previouslyVisible && owner.prewarmVisible) owner.pumpUploadOnRenderThread();
         for (VideoProjectorBlockEntity projector : renderableProjectors) {
             submitProjector(event, minecraft, camera, projector);
         }
@@ -227,7 +229,6 @@ final class VideoPlaybackPresentation {
                 || !VideoBillboardPreview.shouldDrawYuvImmediateWithIris()) {
             return;
         }
-        owner.pumpUploadOnRenderThread();
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level == null || minecraft.player == null) {
             return;

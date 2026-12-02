@@ -633,6 +633,7 @@ public class HttpAudioStreamHandler implements IAudioStreamHandler {
             float startOffsetSeconds,AtomicBoolean naturalInputEnd,BiliPlaybackDiagnostics.Worker diagnosis) {
         long[] decoded = { 0L };
         long[] mdatBytes = { 0L };
+        boolean reachedEndOfInput = false;
 
         try {
             Fmp4AudioStreamSeeker.StreamStart streamStart = openFmp4StreamStart(url, request, startOffsetSeconds);
@@ -697,10 +698,7 @@ public class HttpAudioStreamHandler implements IAudioStreamHandler {
                 LOGGER.debug("Audio stream finished: decoded={} mdatBytes={} {}",
                         decoded[0], mdatBytes[0], pipeline != null ? pipeline.statsSummary() : "");
             }
-            if (!closed.get()) {
-                if (decoded[0] > 0L) naturalInputEnd.set(true);
-                else errorRef.compareAndSet(null, new IOException("audio ended without decoded media"));
-            }
+            reachedEndOfInput = true;
         } catch (EOFException e) {
             LOGGER.debug("Audio stream EOF: decoded={} mdatBytes={}", decoded[0], mdatBytes[0]);
             if (!closed.get()) errorRef.compareAndSet(null, new IOException("truncated audio stream", e));
@@ -752,6 +750,14 @@ public class HttpAudioStreamHandler implements IAudioStreamHandler {
                         LOGGER.debug("Audio pipeline finish failed: {}", e.getMessage());
                         errorRef.compareAndSet(null, e);
                     }
+                }
+            }
+            if (reachedEndOfInput && !closed.get() && errorRef.get() == null) {
+                // 无样本索引的 EC-3 可能在 finish 时才确认最后一个访问单元。
+                if (decoded[0] > 0L || (pipeline != null && pipeline.decodedFrames() > 0L)) {
+                    naturalInputEnd.set(true);
+                } else {
+                    errorRef.compareAndSet(null, new IOException("audio ended without decoded media"));
                 }
             }
             closeBody(bodyRef);

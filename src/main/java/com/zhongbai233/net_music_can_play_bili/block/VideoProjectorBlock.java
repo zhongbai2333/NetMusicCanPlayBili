@@ -4,6 +4,8 @@ import com.mojang.serialization.MapCodec;
 import com.zhongbai233.net_music_can_play_bili.blockentity.VideoProjectorBlockEntity;
 import com.zhongbai233.net_music_can_play_bili.link.LinkHelper;
 import com.zhongbai233.net_music_can_play_bili.item.MediaManagementToolItem;
+import com.zhongbai233.net_music_can_play_bili.server.SpeakerDeploymentService;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
@@ -39,7 +41,7 @@ public class VideoProjectorBlock extends Block implements EntityBlock {
             Direction.UP, Direction.DOWN);
     public static final BooleanProperty ACTIVATED = BooleanProperty.create("activated");
     private static final MapCodec<VideoProjectorBlock> CODEC = simpleCodec(VideoProjectorBlock::new);
-    private static final VoxelShape SHAPE = Block.box(2.75, 0, 2.75, 13.25, 5.3, 13.25);
+    private static final VoxelShape SHAPE = Block.box(3, 0, 3, 13, 10.65, 13);
 
     public VideoProjectorBlock(Identifier id) {
         this(BlockBehaviour.Properties.of()
@@ -93,6 +95,8 @@ public class VideoProjectorBlock extends Block implements EntityBlock {
         super.setPlacedBy(level, pos, state, placer, stack);
         if (!level.isClientSide()) {
             applyLinkedPosition(level, pos, stack, placer);
+            if (placer instanceof ServerPlayer player && level.getBlockEntity(pos) instanceof VideoProjectorBlockEntity projector)
+                SpeakerDeploymentService.placed(player, projector);
         }
     }
 

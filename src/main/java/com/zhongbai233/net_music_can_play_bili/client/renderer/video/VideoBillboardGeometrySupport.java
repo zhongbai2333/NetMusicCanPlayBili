@@ -1,5 +1,6 @@
 package com.zhongbai233.net_music_can_play_bili.client.renderer.video;
 
+import com.zhongbai233.net_music_can_play_bili.blockentity.ProjectionFrame;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -114,8 +115,8 @@ abstract class VideoBillboardGeometrySupport extends VideoBillboardQuadSupport {
     protected static void submitProjectorGeometry(SubmitCustomGeometryEvent event, Minecraft minecraft, Camera camera,
             VideoProjectorBlockEntity projector, Identifier renderTextureId, int textureWidth, int textureHeight,
             double viewDepthOffset, RenderType renderType, String route) {
-        float scale = Math.abs(projector.getProjectionScale());
         float aspect = textureWidth / (float) textureHeight;
+        float scale = ProjectionFrame.fittedScale(projector.getProjectionScale(), projector.getFrameAspect(), aspect);
         float halfHeight = HEIGHT * scale * 0.5F;
         float halfWidth = halfHeight * aspect;
 
@@ -131,7 +132,7 @@ abstract class VideoBillboardGeometrySupport extends VideoBillboardQuadSupport {
         double dz = anchorZ - cameraPos.z;
 
         double yawRad = Math.toRadians(anchorYawDeg);
-        double pitchRad = Math.toRadians(projector.getProjectionPitch());
+        double pitchRad = Math.toRadians(projector.billboardPitch());
         float rightX = (float) Math.cos(yawRad);
         float rightZ = (float) Math.sin(yawRad);
         float forwardX = (float) -Math.sin(yawRad);
@@ -508,8 +509,8 @@ abstract class VideoBillboardGeometrySupport extends VideoBillboardQuadSupport {
     protected static void submitProjectorGeometry(SubmitCustomGeometryEvent event, Minecraft minecraft, Camera camera,
             VideoProjectorBlockEntity projector, net.minecraft.client.renderer.rendertype.RenderType renderType,
             int textureWidth, int textureHeight) {
-        float scale = Math.abs(projector.getProjectionScale());
         float aspect = textureWidth / (float) textureHeight;
+        float scale = ProjectionFrame.fittedScale(projector.getProjectionScale(), projector.getFrameAspect(), aspect);
         float halfHeight = HEIGHT * scale * 0.5F;
         float halfWidth = halfHeight * aspect;
 
@@ -522,7 +523,7 @@ abstract class VideoBillboardGeometrySupport extends VideoBillboardQuadSupport {
         }
 
         double yawRad = Math.toRadians(anchorYawDeg);
-        double pitchRad = Math.toRadians(projector.getProjectionPitch());
+        double pitchRad = Math.toRadians(projector.billboardPitch());
         float rightX = (float) Math.cos(yawRad);
         float rightZ = (float) Math.sin(yawRad);
         float forwardX = (float) -Math.sin(yawRad);

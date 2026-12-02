@@ -105,7 +105,8 @@ final class ModernTurntableAudienceSync {
         var upserts = update.upserts().stream().map(endpoint -> new AudioEndpointSnapshotPacket.Endpoint(
                 endpoint.endpointId(), BlockPos.of(endpoint.endpointPos()), endpoint.channelIndex(),
                 endpoint.volume(), endpoint.autoMixJoc(), endpoint.maxDistance(), endpoint.revision(),
-                AreaControlAudioCompat.zoneAt(level, BlockPos.of(endpoint.endpointPos())))).toList();
+                AreaControlAudioCompat.zoneAt(level, BlockPos.of(endpoint.endpointPos())), endpoint.calibrationDb(),
+                endpoint.emissionDirection(), endpoint.seatDelayMicros())).toList();
         PacketDistributor.sendToPlayer(player, new AudioEndpointSnapshotPacket(sourceId.value(), sourcePos,
                 AreaControlAudioCompat.zoneAt(level, sourcePos),
                 update.generation(), update.reset(), update.subscribed(), upserts, update.removals()));
@@ -115,7 +116,7 @@ final class ModernTurntableAudienceSync {
             com.zhongbai233.net_music_can_play_bili.link.AudioPlaybackIndexSavedData.EndpointEntry endpoint) {
         return new AudioEndpointSubscriptionTracker.Endpoint(endpoint.endpointId(), endpoint.endpointPos(),
                 endpoint.channelIndex(), endpoint.volume(), endpoint.autoMixJoc(), endpoint.maxDistance(),
-                endpoint.revision());
+                endpoint.revision(), endpoint.calibrationDb(), endpoint.emissionDirection(), endpoint.seatDelayMicros());
     }
 
     private static void sendPlayback(ServerPlayer player, BlockPos sourcePos, String synchronizedUrl,

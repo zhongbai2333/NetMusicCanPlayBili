@@ -4,14 +4,14 @@
   "key": {
     "C": "minecraft:compass",
     "G": "minecraft:glass_pane",
-    "I": "minecraft:iron_ingot",
     "R": "minecraft:redstone",
-    "S": "minecraft:stick"
+    "S": "minecraft:stick",
+    "U": "minecraft:copper_ingot"
   },
   "pattern": [
     "S ",
     "GC",
-    "IR"
+    "UR"
   ],
   "result": {
     "id": "net_music_can_play_bili:media_management_tool"

@@ -105,6 +105,9 @@ final class VideoPlaybackInstance {
     private volatile boolean performanceNoH264Logged;
     private volatile int firstFrameRecoveryAttempts;
     private int consecutiveBadUploads;
+    // 持续性能判定使用多秒窗口；投影的多个绘制入口共享一次采样。
+    private static final long PERFORMANCE_SAMPLE_INTERVAL_NANOS = 100_000_000L;
+    private volatile long lastPerformanceSampleNanos;
 
     VideoPlaybackInstance(String videoUrl, int targetWidth, int targetHeight, int fps, int codecId,
             String sessionId, long startOffsetMillis, long totalMillis, Collection<BlockPos> projectorPositions,
@@ -325,10 +328,13 @@ final class VideoPlaybackInstance {
     }
 
     private void observeSustainedPerformance() {
+        long observedGeneration = generation.get();
         VideoCandidate candidate = activeCandidate;
-        if (candidate == null || !performanceMonitor.started()) {
-            return;
-        }
+        if (candidate == null || candidate.codecId() != 13 || liveSource || performanceFallbackLocked
+                || !firstFrameLogged || restartInProgress || !performanceMonitor.started()) return;
+        long now = System.nanoTime();
+        if (lastPerformanceSampleNanos != 0L && now - lastPerformanceSampleNanos < PERFORMANCE_SAMPLE_INTERVAL_NANOS) return;
+        lastPerformanceSampleNanos = now;
         long masterMillis = anchor.timeline().mediaMillis();
         long displayedMillis = mediaMillis();
         long queuedMillis = queuedMediaMillis();
@@ -336,14 +342,13 @@ final class VideoPlaybackInstance {
         if (masterMillis >= 0L && bestVideoMillis >= 0L) {
             performanceMonitor.recordSyncDriftMillis(masterMillis - bestVideoMillis);
         }
-        long now = System.nanoTime();
         performanceMonitor.sampleNativeResources(now);
         VideoPerformanceFallbackPolicy.Snapshot snapshot = performanceMonitor.snapshot(now);
         boolean h264Available = candidates.stream().anyMatch(next -> next.codecId() == 7);
         VideoPerformanceFallbackPolicy.Decision decision = VideoPerformanceFallbackPolicy.decide(
                 snapshot, candidate.codecId() == 13 && !liveSource, h264Available, performanceFallbackLocked);
         if (decision.shouldFallback()) {
-            requestSustainedPerformanceFallback(decision, snapshot);
+            requestSustainedPerformanceFallback(observedGeneration, decision, snapshot);
         } else if (decision == VideoPerformanceFallbackPolicy.Decision.KEEP_NO_H264
                 && !performanceNoH264Logged) {
             performanceNoH264Logged = true;
@@ -353,10 +358,10 @@ final class VideoPlaybackInstance {
         }
     }
 
-    private synchronized void requestSustainedPerformanceFallback(
+    private synchronized void requestSustainedPerformanceFallback(long observedGeneration,
             VideoPerformanceFallbackPolicy.Decision decision,
             VideoPerformanceFallbackPolicy.Snapshot snapshot) {
-        if (performanceFallbackLocked || restartInProgress || stopRequested || !running
+        if (observedGeneration != generation.get() || performanceFallbackLocked || restartInProgress || stopRequested || !running
                 || activeCandidate == null || activeCandidate.codecId() != 13
                 || candidates.stream().noneMatch(candidate -> candidate.codecId() == 7)) {
             return;
@@ -451,15 +456,15 @@ final class VideoPlaybackInstance {
             // 直播重启后从总线关键帧续播，不存在 seek 偏移。
             return 0L;
         }
-        long displayed = mediaMillis();
-        if (displayed >= 0L) {
-            return totalMillis > 0L ? Math.min(totalMillis, displayed) : displayed;
-        }
         long synced = anchor.timeline().mediaMillis();
         if (synced >= 0L) {
             return totalMillis > 0L ? Math.min(totalMillis, synced) : synced;
         }
         long base = Math.max(startOffsetMillis, decoderStartOffsetMillis);
+        long displayed = mediaMillis();
+        if (displayed >= base) {
+            return totalMillis > 0L ? Math.min(totalMillis, displayed) : displayed;
+        }
         long elapsed = Math.max(0L, playbackNanos() / 1_000_000L);
         long value = Math.max(0L, base + elapsed);
         return totalMillis > 0L ? Math.min(totalMillis, value) : value;
@@ -507,6 +512,10 @@ final class VideoPlaybackInstance {
         targetWidth = nextWidth;
         targetHeight = nextHeight;
         hasFrame = preserveVisibleFrame;
+        // 旧纹理可以继续显示，但它的候选编码和统计不能触发新解码器的回退。
+        activeCandidate = null;
+        performanceMonitor.endCandidate();
+        lastPerformanceSampleNanos = 0L;
         firstFrameLogged = false;
         firstDecodedNanoTime = 0L;
         startupBufferReady = false;

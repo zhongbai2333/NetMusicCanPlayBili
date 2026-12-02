@@ -1,5 +1,6 @@
 package com.zhongbai233.net_music_can_play_bili.client.renderer;
 
+import com.zhongbai233.net_music_can_play_bili.blockentity.ProjectionFrame;
 import com.github.tartaricacid.netmusic.api.lyric.LyricRecord;
 import com.github.tartaricacid.netmusic.client.event.ConfigEvent;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -77,6 +78,7 @@ public class LyricProjectorRenderer
         state.projectionYaw = projector.getProjectionYaw();
         state.projectionPitch = projector.getProjectionPitch();
         state.projectionScale = projector.getProjectionScale();
+        state.frameAspect = projector.getFrameAspect();
         state.projectionHeight = projector.getProjectionHeight();
         state.projectionDistanceX = projector.getProjectionDistanceX();
         state.projectionDistanceZ = projector.getProjectionDistanceZ();
@@ -151,7 +153,6 @@ public class LyricProjectorRenderer
         }
 
         state.visible = true;
-        state.lightCoords = 0x00F000F0;
         if (hasCurrent) {
             state.currentLine = Component.literal(current);
         }
@@ -215,7 +216,7 @@ public class LyricProjectorRenderer
      */
     private static void syncActivatedState(LyricProjectorBlockEntity projector, boolean visible) {
         var level = projector.getLevel();
-        if (level == null)
+        if (level == null || level != Minecraft.getInstance().level)
             return;
         BlockPos pos = projector.getBlockPos();
         BlockState currentState = level.getBlockState(pos);
@@ -238,6 +239,8 @@ public class LyricProjectorRenderer
     @Override
     public void submit(State state, PoseStack poseStack, SubmitNodeCollector collector,
             CameraRenderState cameraState) {
+        ProjectorLens.LYRIC.submit(state.visible, state.projectionDistanceX, state.projectionHeight,
+                state.projectionDistanceZ, state.lightCoords, poseStack, collector);
         if (!state.visible || state.linkedPos == null) {
             return;
         }
@@ -268,9 +271,20 @@ public class LyricProjectorRenderer
             poseStack.mulPose(Axis.YP.rotationDegrees(180.0F));
         }
 
-        poseStack.scale(-TEXT_SCALE * Math.abs(scale), -TEXT_SCALE * Math.abs(scale),
-                -TEXT_SCALE * Math.abs(scale));
+        float textScale = TEXT_SCALE * Math.abs(scale);
+        if (state.frameAspect > 0) {
+            float height = ProjectionFrame.BASE_HEIGHT * Math.abs(scale);
+            textScale = height / frameTextHeight(mode);
+        }
+        poseStack.scale(-textScale, -textScale, -textScale);
 
+        // 让配置锚点落在字幕区中央。滚动模式保持中心行固定，换行不会带动镜头抖动。
+        float centerY = font.lineHeight * 0.5F;
+        float translationY = state.frameAspect > 0 ? TRANSLATED_LINE_OFFSET : -TRANSLATED_LINE_OFFSET;
+        if (mode < 1 && hasTranslated) {
+            centerY += hasCurrent ? translationY * 0.5F : translationY;
+        }
+        poseStack.translate(0, -centerY, 0);
         if (mode >= 1 && state.projectorPos != null) {
             renderScrollMode(state, poseStack, collector);
         } else {
@@ -278,7 +292,7 @@ public class LyricProjectorRenderer
                 submitCenteredText(state.currentLine, 0, state.currentLyricColor, state, poseStack, collector);
             }
             if (hasTranslated) {
-                submitCenteredText(state.translatedLine, -TRANSLATED_LINE_OFFSET, state.transLyricColor,
+                submitCenteredText(state.translatedLine, translationY, state.transLyricColor,
                         state, poseStack, collector);
             }
         }
@@ -338,6 +352,12 @@ public class LyricProjectorRenderer
 
     @Override
     public AABB getRenderBoundingBox(LyricProjectorBlockEntity blockEntity) {
+        if (blockEntity.getFrameAspect() > 0) {
+            return ProjectorScreenBounds.aroundBlock(blockEntity.getBlockPos(), blockEntity.getProjectionDistanceX(),
+                    blockEntity.getProjectionHeight(), blockEntity.getProjectionDistanceZ(), -blockEntity.getProjectionYaw(),
+                    -blockEntity.getProjectionPitch(), blockEntity.getProjectionScale(), blockEntity.getFrameAspect(),
+                    RENDER_BOUNDS.margin()).minmax(new AABB(blockEntity.getBlockPos()));
+        }
         double scale = Math.max(0.25D, Math.abs(blockEntity.getProjectionScale()));
         double textHalfWidth = RENDER_BOUNDS.maxTextWidth() * scale * 0.5D;
         double lineHeight = LINE_STEP * TEXT_SCALE * scale;
@@ -361,13 +381,23 @@ public class LyricProjectorRenderer
     private void submitCenteredText(MutableComponent text, float y, int color, float textScale,
             State state, PoseStack poseStack, SubmitNodeCollector collector) {
         poseStack.pushPose();
+        if (state.frameAspect > 0) {
+            float maxWidth = frameTextHeight(state.projectionMode) * state.frameAspect;
+            textScale = Math.min(textScale, maxWidth / Math.max(1, font.width(text)));
+        }
         poseStack.scale(textScale, textScale, 1.0F);
         FormattedCharSequence visual = text.getVisualOrderText();
         float x = -font.width(text) / 2.0F;
         int bgColor = ((int) (Minecraft.getInstance().options.getBackgroundOpacity(0.25F) * 255.0F)) << 24;
         collector.submitText(poseStack, x, y / textScale, visual, false, Font.DisplayMode.NORMAL,
-                state.lightCoords, color, bgColor, 0);
+                RenderVertexUtils.FULL_BRIGHT, color, bgColor, 0);
         poseStack.popPose();
+    }
+
+    /** 滚动窗口为最后一行移动预留一行距离，静态模式始终为原文和译文预留两行。 */
+    private float frameTextHeight(int mode) {
+        return mode >= 1 ? (VISIBLE_LINES_ABOVE + VISIBLE_LINES_BELOW + 2) * LINE_STEP + font.lineHeight
+                : TRANSLATED_LINE_OFFSET + font.lineHeight;
     }
 
     private static String currentLine(Int2ObjectSortedMap<String> lyrics) {
@@ -528,6 +558,7 @@ public class LyricProjectorRenderer
         public float projectionYaw = 180.0F;
         public float projectionPitch = 0.0F;
         public float projectionScale = 1.0F;
+        public float frameAspect;
         public float projectionHeight = 1.2F;
         public float projectionDistanceX = 0.0F;
         public float projectionDistanceZ = 0.0F;

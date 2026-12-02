@@ -2,13 +2,13 @@
   "type": "minecraft:crafting_shaped",
   "category": "equipment",
   "key": {
-    "I": "minecraft:iron_nugget",
+    "C": "minecraft:copper_nugget",
     "N": "minecraft:note_block",
     "R": "minecraft:redstone",
     "W": "#minecraft:wool"
   },
   "pattern": [
-    "IRI",
+    "CRC",
     "WNW",
     "W W"
   ],

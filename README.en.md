@@ -4,14 +4,18 @@
 
 Burn a Bilibili video onto a NetMusic CD and play it in Minecraft. Place a projector where you want the picture, put a speaker on either side of the room, and drop the disc onto the turntable. This NeoForge add-on also plays Bilibili live streams and lets map makers tie music to places in the world.
 
-![A Minecraft screening room with a color-bar test signal on the wall, projectors on the counter, and a mixing console in front](docs/images/screening-room.webp)
+![A brass turntable, live receiver and mixing console in a screening room, with an acacia-lined river playing on the screen](docs/images/screening-room.webp)
 
 ## Set up a screening room
 
 1. Enter a BV ID, an av ID, or a Bilibili video URL in NetMusic’s CD Burner. For a multi-part video, choose the part to burn. If the video requires an account, open the Bilibili login on a NetMusic Computer and scan the QR code with the Bilibili mobile app.
 2. Right-click a Modern Turntable with the recorded Music CD to start playback. Sneak and right-click to pause, seek, or change the repeat setting. Hoppers can change discs, redstone can control playback, and a comparator can read playback progress.
-3. Hold a Video Projector and right-click the turntable **before placing the projector**. It remembers the source when you put it down. Link a Lyric Projector or a Speaker the same way. Right-click each placed speaker to assign a channel before listening.
+3. Hold a Video Projector and right-click the turntable to link it. Mark two opposite screen corners, then right-click the mounting spot to install the projector. Sneak-use places it immediately. You can reframe the screen later in its settings. Link a Lyric Projector or a Speaker the same way. Right-click a placed speaker to choose left, right or a full mono mix. Select **Test position** to hear the direction, or **Advanced · 7.1.4** to assign surround and height channels. From your seat, sneak-use a speaker with both hands empty to aim its grille at you. High frequencies sound clearest in front.
 4. For live video, enter a Bilibili room ID in a Live Streamer and start playback. Link a video projector and speakers to the streamer. For a custom layout, link a Control Console to the turntable or streamer and use its editor to position screens, captions, and sound sources.
+
+Open **Speaker setup** on a turntable or live streamer to build a stereo room, a park PA, or a cinema. All three cinema presets (2.1, 7.1.4 and a 24-speaker auditorium) start with the screen. Place the projector and speakers where they fit. The guide links the devices to the source and assigns the speaker channels. Choose **Keep guide** for reminders about missing equipment, or **End guide** to stop reminders and keep listening. In a 7.1.4 room or a 24-speaker auditorium, use **Seat calibration** to audition each channel, adjust speaker levels and aim, and optionally align arrival times at your seat. If the room has a subwoofer, use `/ncpbc acoustics crossover on` to enable the 80 Hz crossover on your client.
+
+![The screen from the side aisle of a 24-speaker auditorium, with wall-mounted and overhead speakers aimed at the seats](docs/images/cinema-auditorium.webp)
 
 ## Take the music with you
 
@@ -21,7 +25,7 @@ Burn a Bilibili video onto a NetMusic CD and play it in Minecraft. Place a proje
 | Pad | Drag tracks onto a map and choose where each one plays. Keep the editable original and give other players a locked copy for a sound walk or an adventure map. |
 | Media Management Tool | Link the turntable, MP4, or Pad to Invisible Headphones or Cat Ear Headphones for private listening. Link Holographic Glasses to see video in your own field of view. The frames are hidden when worn. |
 
-All six blocks and six handheld or wearable items have crafting table recipes. Server operators can manage an allowlist and review reported sources. [Recipe reference (Chinese)](docs/play-guide.md#合成速查) · [Player guide (Chinese)](docs/play-guide.md) · [Server commands (Chinese)](docs/play-guide.md#服务器管理员附录)
+All six blocks and six handheld or wearable items can be crafted at a crafting table. Brass-colored casings use vanilla copper ingots, while the small fittings on headphones and glasses use copper nuggets. Server operators can manage an allowlist and review reported sources. [Recipe reference (Chinese)](docs/play-guide.md#合成速查) · [Player guide (Chinese)](docs/play-guide.md) · [Server commands (Chinese)](docs/play-guide.md#服务器管理员附录)
 
 ## Installation
 
@@ -33,6 +37,8 @@ The JAR includes native decoders for x86_64 and ARM64 on Windows, macOS, and Lin
 
 ## Development and license
 
-With JDK 25, run `./gradlew build platformTest` from the repository root. On Windows, use `gradlew.bat build platformTest`. The mod JAR is written to `build/libs/`. [Development guide (Chinese)](docs/development.md) · [Blockbench source models](design/blockbench) · [Report an issue](https://github.com/zhongbai2333/NetMusicCanPlayBili/issues)
+With JDK 25, run `./gradlew build platformTest` from the repository root. On Windows, use `gradlew.bat build platformTest`. The mod JAR is written to `build/libs/`. [Development guide (Chinese)](docs/development.md) · [Report an issue](https://github.com/zhongbai2333/NetMusicCanPlayBili/issues)
 
-The project source is licensed under MIT. Bundled FFmpeg libraries and the ZXing QR encoder retain their own licenses. [MIT license](LICENSE) · [Third-party notices](src/main/resources/META-INF/THIRD-PARTY-NOTICES.md)
+Thanks to **很可能是会说话的狗** for refining the models and textures for all six blocks and six handheld or wearable items. The device artwork and its in-game adaptations are licensed under LGPL-2.0-only. NetMusic supplies the disc shown on the turntable during playback. [Blockbench art sources](design/artist-models) · [Artwork license](design/artist-models/LICENSE)
+
+The mod source code is licensed under MIT. Bundled FFmpeg libraries and the ZXing QR encoder retain their own licenses. [MIT license](LICENSE) · [Third-party notices](src/main/resources/META-INF/THIRD-PARTY-NOTICES.md)

@@ -3,15 +3,15 @@
   "category": "redstone",
   "key": {
     "C": "minecraft:comparator",
-    "I": "minecraft:iron_ingot",
     "J": "minecraft:jukebox",
     "P": "#minecraft:planks",
-    "R": "minecraft:redstone"
+    "R": "minecraft:redstone",
+    "U": "minecraft:copper_ingot"
   },
   "pattern": [
     "PPP",
     "RJR",
-    "ICI"
+    "UCU"
   ],
   "result": {
     "id": "net_music_can_play_bili:modern_turntable"

@@ -1,6 +1,19 @@
 {
   "model": {
-    "type": "minecraft:model",
-    "model": "net_music_can_play_bili:item/pad"
+    "type": "minecraft:select",
+    "property": "minecraft:display_context",
+    "cases": [
+      {
+        "when": "none",
+        "model": {
+          "type": "minecraft:model",
+          "model": "net_music_can_play_bili:item/pad_held"
+        }
+      }
+    ],
+    "fallback": {
+      "type": "minecraft:model",
+      "model": "net_music_can_play_bili:item/pad"
+    }
   }
 }

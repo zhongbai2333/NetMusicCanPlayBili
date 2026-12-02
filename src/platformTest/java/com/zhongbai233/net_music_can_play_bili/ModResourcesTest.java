@@ -3,7 +3,14 @@ package com.zhongbai233.net_music_can_play_bili;
 import com.google.gson.*;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.serialization.JsonOps;
+import com.zhongbai233.net_music_can_play_bili.block.ModernTurntableBlock;
+import net.minecraft.client.resources.model.cuboid.CuboidModel;
+import net.minecraft.client.resources.model.cuboid.CuboidModelElement;
+import net.minecraft.client.resources.model.cuboid.CuboidRotation;
 import net.minecraft.client.resources.model.cuboid.ItemTransform;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.EmptyBlockGetter;
 import org.joml.Vector3f;
 import com.zhongbai233.net_music_can_play_bili.init.ModItems;
 import com.zhongbai233.net_music_can_play_bili.testsupport.PlatformBootstrap;
@@ -18,6 +25,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -48,14 +56,55 @@ class ModResourcesTest {
     }
     @AfterEach void restoreOriginalTags(){if(previousTags!=null)BuiltInRegistries.ITEM.prepareTagReload(new TagLoader.LoadResult<>(Registries.ITEM,previousTags)).apply();}
     private JsonObject resource(String name)throws Exception{return JsonParser.parseString(Files.readString(RES.resolve(name))).getAsJsonObject();}
-    @ParameterizedTest @CsvSource({"mp4,1","pad,1","modern_turntable,1","lyric_projector,1","video_projector,1","speaker,2","live_streamer,1","media_management_tool,1","control_console,1"})
-    void recipesDecodeAndCraftTheirDeclaredOutputs(String name,int expectedCount)throws Exception{
+
+    @Test
+    void turntableLidClearsTheWallAndMatchesItsOpenOutline() throws Exception {
+        var elements = resource("assets/net_music_can_play_bili/models/block/modern_turntable.json").getAsJsonArray("elements");
+        var state = PlatformBootstrap.turntable(BlockPos.ZERO).getBlockState().setValue(ModernTurntableBlock.FACING, Direction.NORTH);
+        var outline = state.getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).bounds();
+        var lid = CuboidModel.GSON.fromJson(elements, CuboidModelElement[].class);
+        float top = 0, back = 0;
+        for (var part : lid) {
+            var rotation = part.rotation();
+            if (rotation == null) continue;
+            var turn = assertInstanceOf(CuboidRotation.SingleAxisRotation.class, rotation.value());
+            assertEquals(Direction.Axis.X, turn.axis());
+            // 以方块为单位沿铰链扫过整个行程，同时取出完全打开时的真实模型边界。
+            for (float y : new float[]{part.from().y(), part.to().y()}) {
+                for (float z : new float[]{part.from().z(), part.to().z()}) {
+                    for (int step = 0; step <= 100; step++) {
+                        var vertex = new Vector3f(0, y / 16, z / 16).sub(rotation.origin())
+                                .rotateX((float) Math.toRadians(turn.angle() * step / 100)).add(rotation.origin());
+                        assertTrue(vertex.z() >= 0 && vertex.z() < 1 && vertex.y() >= 5f / 16 && vertex.y() < 1,
+                                vertex::toString);
+                        if (step == 100) {
+                            top = Math.max(top, vertex.y());
+                            back = Math.max(back, vertex.z());
+                        }
+                    }
+                }
+            }
+        }
+        assertEquals(top, outline.maxY, 0.00001);
+        assertEquals(back, outline.maxZ, 0.00001);
+    }
+    @ParameterizedTest
+    @CsvSource({
+            "modern_turntable,1,2,0", "live_streamer,1,2,0", "control_console,1,2,0",
+            "video_projector,1,2,0", "lyric_projector,1,2,0", "speaker,2,2,0",
+            "mp4,1,4,0", "pad,1,2,0", "media_management_tool,1,1,0",
+            "invisible_headphones,1,0,2", "cat_headphones,1,0,0", "holographic_glasses,1,0,2"
+    })
+    void recipesDecodeAndCraftTheirDeclaredOutputs(String name, int expectedCount,
+                                                    int copperIngots, int copperNuggets) throws Exception {
         JsonObject json=resource("data/net_music_can_play_bili/recipe/"+name+".json");
         var ops=RegistryOps.create(JsonOps.INSTANCE,PlatformBootstrap.registries());
         ShapedRecipe recipe=ShapedRecipe.MAP_CODEC.codec().parse(ops,json).getOrThrow();
         List<ItemStack> stacks=new ArrayList<>();
         for(var ingredient:recipe.getIngredients())stacks.add(ingredient.map(i->new ItemStack(i.items().findFirst().orElseThrow())).orElse(ItemStack.EMPTY));
         CraftingInput input=CraftingInput.of(recipe.getWidth(),recipe.getHeight(),stacks);
+        assertEquals(copperIngots, stacks.stream().filter(stack -> stack.is(Items.COPPER_INGOT)).count(), "copper ingots");
+        assertEquals(copperNuggets, stacks.stream().filter(stack -> stack.is(Items.COPPER_NUGGET)).count(), "copper nuggets");
         List<Character> pattern=new ArrayList<>();for(JsonElement row:json.getAsJsonArray("pattern"))for(char c:row.getAsString().toCharArray())pattern.add(c);
         for(int slot=0;slot<pattern.size();slot++){
             char symbol=pattern.get(slot);if(symbol==' '||!json.getAsJsonObject("key").get(String.valueOf(symbol)).getAsString().startsWith("#"))continue;

@@ -6,11 +6,12 @@
     "I": "minecraft:iron_ingot",
     "L": "minecraft:lever",
     "N": "minecraft:note_block",
-    "R": "minecraft:redstone"
+    "R": "minecraft:redstone",
+    "U": "minecraft:copper_ingot"
   },
   "pattern": [
     "LCL",
-    "INI",
+    "UNU",
     "IRI"
   ],
   "result": {

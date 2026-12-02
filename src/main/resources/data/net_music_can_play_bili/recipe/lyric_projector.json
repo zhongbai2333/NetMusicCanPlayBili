@@ -5,13 +5,13 @@
     "A": "minecraft:amethyst_shard",
     "C": "minecraft:comparator",
     "G": "minecraft:glass_pane",
-    "I": "minecraft:iron_ingot",
-    "R": "minecraft:redstone"
+    "R": "minecraft:redstone",
+    "U": "minecraft:copper_ingot"
   },
   "pattern": [
     "GGG",
     "ACA",
-    "IRI"
+    "URU"
   ],
   "result": {
     "id": "net_music_can_play_bili:lyric_projector"

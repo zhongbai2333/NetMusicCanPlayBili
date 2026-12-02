@@ -2,8 +2,8 @@
   "type": "minecraft:crafting_shaped",
   "category": "redstone",
   "key": {
+    "C": "minecraft:copper_ingot",
     "E": "minecraft:ender_pearl",
-    "I": "minecraft:iron_ingot",
     "J": "minecraft:jukebox",
     "O": "minecraft:observer",
     "P": "#minecraft:planks",
@@ -12,7 +12,7 @@
   "pattern": [
     "PPP",
     "OJE",
-    "IRI"
+    "CRC"
   ],
   "result": {
     "id": "net_music_can_play_bili:live_streamer"

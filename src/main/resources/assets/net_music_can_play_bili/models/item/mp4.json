@@ -1,583 +1,261 @@
 {
- "format_version": "1.21.11",
- "textures": {
-  "0": "net_music_can_play_bili:block/redstone_media/rs_bezel",
-  "1": "net_music_can_play_bili:block/redstone_media/rs_bronze",
-  "2": "net_music_can_play_bili:block/redstone_media/rs_hatch",
-  "3": "net_music_can_play_bili:block/redstone_media/rs_iron",
-  "4": "net_music_can_play_bili:block/redstone_media/rs_screen_idle",
-  "particle": "net_music_can_play_bili:block/redstone_media/rs_bezel"
- },
- "elements": [
-  {
-   "name": "铁质薄壳",
-   "from": [
-    3.45,
-    0.5,
-    7.55
-   ],
-   "to": [
-    12.55,
-    15.5,
-    8.37
-   ],
-   "rotation": {
-    "angle": 0,
-    "axis": "y",
-    "origin": [
-     3.45,
-     0.5,
-     7.55
-    ]
-   },
-   "faces": {
-    "north": {
-     "uv": [
-      3,
-      0,
-      12.1,
-      15
-     ],
-     "texture": "#0"
-    },
-    "east": {
-     "uv": [
-      10,
-      1,
-      10.82,
-      16
-     ],
-     "texture": "#0"
-    },
-    "south": {
-     "uv": [
-      6,
-      0,
-      15.1,
-      15
-     ],
-     "texture": "#0"
-    },
-    "west": {
-     "uv": [
-      14,
-      1,
-      14.82,
-      16
-     ],
-     "texture": "#0"
-    },
-    "up": {
-     "uv": [
-      4,
-      12,
-      13.1,
-      12.82
-     ],
-     "texture": "#0"
-    },
-    "down": {
-     "uv": [
-      6,
-      13,
-      15.1,
-      13.82
-     ],
-     "texture": "#0"
-    }
-   }
+  "credit": "很可能是会说话的狗",
+  "textures": {
+    "particle": "#art",
+    "art": "net_music_can_play_bili:item/devices/mp4"
   },
-  {
-   "name": "显示玻璃",
-   "from": [
-    4,
-    1,
-    7.51
-   ],
-   "to": [
-    12,
-    15,
-    7.55
-   ],
-   "rotation": {
-    "angle": 0,
-    "axis": "y",
-    "origin": [
-     4,
-     1,
-     7.51
-    ]
-   },
-   "faces": {
-    "north": {
-     "uv": [
-      0,
-      0,
-      8,
-      14
-     ],
-     "texture": "#4"
+  "elements": [
+    {
+      "from": [
+        3.5,
+        0,
+        8
+      ],
+      "to": [
+        12.5,
+        16,
+        10
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            0.0,
+            0.0,
+            4.5,
+            8.0
+          ],
+          "texture": "#art"
+        },
+        "east": {
+          "uv": [
+            0.0,
+            8.0,
+            1.0,
+            16.0
+          ],
+          "texture": "#art"
+        },
+        "south": {
+          "uv": [
+            4.5,
+            0.0,
+            9.0,
+            8.0
+          ],
+          "texture": "#art"
+        },
+        "west": {
+          "uv": [
+            1.0,
+            8.0,
+            2.0,
+            16.0
+          ],
+          "texture": "#art"
+        },
+        "up": {
+          "uv": [
+            2.0,
+            8.0,
+            6.5,
+            9.0
+          ],
+          "texture": "#art"
+        },
+        "down": {
+          "uv": [
+            6.5,
+            8.0,
+            11.0,
+            9.0
+          ],
+          "texture": "#art"
+        }
+      }
     },
-    "east": {
-     "uv": [
-      10,
-      2,
-      10.04,
-      16
-     ],
-     "texture": "#4"
-    },
-    "west": {
-     "uv": [
-      14,
-      1,
-      14.04,
-      15
-     ],
-     "texture": "#4"
-    },
-    "up": {
-     "uv": [
-      3,
-      12,
-      11,
-      12.04
-     ],
-     "texture": "#4"
-    },
-    "down": {
-     "uv": [
-      5,
-      13,
-      13,
-      13.04
-     ],
-     "texture": "#4"
+    {
+      "from": [
+        3.25,
+        6.75,
+        7.75
+      ],
+      "to": [
+        12.75,
+        14.25,
+        10.25
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            9.0,
+            0.0,
+            13.5,
+            3.5
+          ],
+          "texture": "#art"
+        },
+        "east": {
+          "uv": [
+            6.5,
+            9.0,
+            7.5,
+            12.5
+          ],
+          "texture": "#art"
+        },
+        "south": {
+          "uv": [
+            2.0,
+            9.0,
+            6.5,
+            12.5
+          ],
+          "texture": "#art"
+        },
+        "west": {
+          "uv": [
+            7.5,
+            9.0,
+            8.5,
+            12.5
+          ],
+          "texture": "#art"
+        },
+        "up": {
+          "uv": [
+            9.0,
+            3.5,
+            13.5,
+            4.5
+          ],
+          "texture": "#art"
+        },
+        "down": {
+          "uv": [
+            9.0,
+            4.5,
+            13.5,
+            5.5
+          ],
+          "texture": "#art"
+        }
+      }
     }
-   }
-  },
-  {
-   "name": "背部铜扣",
-   "from": [
-    5.5,
-    3,
-    8.36
-   ],
-   "to": [
-    10.5,
-    5.5,
-    8.6
-   ],
-   "rotation": {
-    "angle": 0,
-    "axis": "y",
-    "origin": [
-     5.5,
-     3,
-     8.36
-    ]
-   },
-   "faces": {
-    "north": {
-     "uv": [
-      6,
-      3,
-      11,
-      5.5
-     ],
-     "texture": "#1"
+  ],
+  "display": {
+    "thirdperson_righthand": {
+      "rotation": [
+        64,
+        10,
+        0
+      ],
+      "translation": [
+        0,
+        2.5,
+        1
+      ],
+      "scale": [
+        0.47,
+        0.47,
+        0.47
+      ]
     },
-    "east": {
-     "uv": [
-      10,
-      4,
-      10.24,
-      6.5
-     ],
-     "texture": "#1"
+    "thirdperson_lefthand": {
+      "rotation": [
+        64,
+        10,
+        0
+      ],
+      "translation": [
+        0,
+        2.5,
+        1
+      ],
+      "scale": [
+        0.47,
+        0.47,
+        0.47
+      ]
     },
-    "south": {
-     "uv": [
-      0,
-      1,
-      5,
-      3.5
-     ],
-     "texture": "#2"
+    "firstperson_righthand": {
+      "rotation": [
+        0,
+        -20,
+        0
+      ],
+      "translation": [
+        1.25,
+        2.5,
+        0
+      ],
+      "scale": [
+        0.62,
+        0.62,
+        0.62
+      ]
     },
-    "west": {
-     "uv": [
-      14,
-      6,
-      14.24,
-      8.5
-     ],
-     "texture": "#1"
+    "firstperson_lefthand": {
+      "rotation": [
+        0,
+        20,
+        0
+      ],
+      "translation": [
+        -1.25,
+        2.5,
+        0
+      ],
+      "scale": [
+        0.62,
+        0.62,
+        0.62
+      ]
     },
-    "up": {
-     "uv": [
-      2,
-      12,
-      7,
-      12.24
-     ],
-     "texture": "#1"
+    "ground": {
+      "rotation": [
+        90,
+        0,
+        0
+      ],
+      "translation": [
+        0,
+        2.5,
+        0
+      ],
+      "scale": [
+        0.45,
+        0.45,
+        0.45
+      ]
     },
-    "down": {
-     "uv": [
-      4,
-      13,
-      9,
-      13.24
-     ],
-     "texture": "#1"
+    "gui": {
+      "rotation": [
+        11,
+        -161,
+        -5
+      ],
+      "translation": [
+        0.33,
+        -0.15,
+        0
+      ],
+      "scale": [
+        0.81,
+        0.81,
+        0.81
+      ]
+    },
+    "fixed": {
+      "rotation": [
+        0,
+        -180,
+        0
+      ],
+      "scale": [
+        0.72,
+        0.72,
+        0.72
+      ]
     }
-   }
-  },
-  {
-   "name": "右键",
-   "from": [
-    3.22,
-    11.3,
-    7.72
-   ],
-   "to": [
-    3.46,
-    13.55,
-    8.18
-   ],
-   "rotation": {
-    "angle": 0,
-    "axis": "y",
-    "origin": [
-     3.22,
-     11.3,
-     7.72
-    ]
-   },
-   "faces": {
-    "north": {
-     "uv": [
-      3,
-      11,
-      3.24,
-      13.25
-     ],
-     "texture": "#3"
-    },
-    "east": {
-     "uv": [
-      10,
-      12,
-      10.46,
-      14.25
-     ],
-     "texture": "#3"
-    },
-    "south": {
-     "uv": [
-      7,
-      13,
-      7.24,
-      15.25
-     ],
-     "texture": "#3"
-    },
-    "west": {
-     "uv": [
-      14,
-      13,
-      14.46,
-      15.25
-     ],
-     "texture": "#3"
-    },
-    "up": {
-     "uv": [
-      11,
-      12,
-      11.24,
-      12.46
-     ],
-     "texture": "#3"
-    },
-    "down": {
-     "uv": [
-      13,
-      13,
-      13.24,
-      13.46
-     ],
-     "texture": "#3"
-    }
-   }
-  },
-  {
-   "name": "左上键",
-   "from": [
-    12.54,
-    11.1,
-    7.72
-   ],
-   "to": [
-    12.78,
-    13,
-    8.18
-   ],
-   "rotation": {
-    "angle": 0,
-    "axis": "y",
-    "origin": [
-     12.54,
-     11.1,
-     7.72
-    ]
-   },
-   "faces": {
-    "north": {
-     "uv": [
-      13,
-      11,
-      13.24,
-      12.9
-     ],
-     "texture": "#3"
-    },
-    "east": {
-     "uv": [
-      10,
-      12,
-      10.46,
-      13.9
-     ],
-     "texture": "#3"
-    },
-    "south": {
-     "uv": [
-      15,
-      13,
-      15.24,
-      14.9
-     ],
-     "texture": "#3"
-    },
-    "west": {
-     "uv": [
-      14,
-      14,
-      14.46,
-      15.9
-     ],
-     "texture": "#3"
-    },
-    "up": {
-     "uv": [
-      4,
-      12,
-      4.24,
-      12.46
-     ],
-     "texture": "#3"
-    },
-    "down": {
-     "uv": [
-      6,
-      13,
-      6.24,
-      13.46
-     ],
-     "texture": "#3"
-    }
-   }
-  },
-  {
-   "name": "左下键",
-   "from": [
-    12.54,
-    9,
-    7.72
-   ],
-   "to": [
-    12.78,
-    10.8,
-    8.18
-   ],
-   "rotation": {
-    "angle": 0,
-    "axis": "y",
-    "origin": [
-     12.54,
-     9,
-     7.72
-    ]
-   },
-   "faces": {
-    "north": {
-     "uv": [
-      13,
-      9,
-      13.24,
-      10.8
-     ],
-     "texture": "#3"
-    },
-    "east": {
-     "uv": [
-      10,
-      10,
-      10.46,
-      11.8
-     ],
-     "texture": "#3"
-    },
-    "south": {
-     "uv": [
-      15,
-      11,
-      15.24,
-      12.8
-     ],
-     "texture": "#3"
-    },
-    "west": {
-     "uv": [
-      14,
-      12,
-      14.46,
-      13.8
-     ],
-     "texture": "#3"
-    },
-    "up": {
-     "uv": [
-      4,
-      12,
-      4.24,
-      12.46
-     ],
-     "texture": "#3"
-    },
-    "down": {
-     "uv": [
-      6,
-      13,
-      6.24,
-      13.46
-     ],
-     "texture": "#3"
-    }
-   }
   }
- ],
- "display": {
-  "thirdperson_righthand": {
-   "rotation": [
-    64,
-    10,
-    0
-   ],
-   "translation": [
-    0,
-    2.5,
-    1
-   ],
-   "scale": [
-    0.47,
-    0.47,
-    0.47
-   ]
-  },
-  "thirdperson_lefthand": {
-   "rotation": [
-    64,
-    10,
-    0
-   ],
-   "translation": [
-    0,
-    2.5,
-    1
-   ],
-   "scale": [
-    0.47,
-    0.47,
-    0.47
-   ]
-  },
-  "firstperson_righthand": {
-   "rotation": [
-    0,
-    -20,
-    0
-   ],
-   "translation": [
-    1.25,
-    2.5,
-    0
-   ],
-   "scale": [
-    0.62,
-    0.62,
-    0.62
-   ]
-  },
-  "firstperson_lefthand": {
-   "rotation": [
-    0,
-    20,
-    0
-   ],
-   "translation": [
-    -1.25,
-    2.5,
-    0
-   ],
-   "scale": [
-    0.62,
-    0.62,
-    0.62
-   ]
-  },
-  "ground": {
-   "rotation": [
-    90,
-    0,
-    0
-   ],
-   "translation": [
-    0,
-    2.5,
-    0
-   ],
-   "scale": [
-    0.45,
-    0.45,
-    0.45
-   ]
-  },
-  "gui": {
-   "rotation": [
-    11,
-    -161,
-    -5
-   ],
-   "scale": [
-    0.93,
-    0.93,
-    0.93
-   ]
-  },
-  "fixed": {
-   "rotation": [
-    0,
-    -180,
-    0
-   ],
-   "scale": [
-    0.72,
-    0.72,
-    0.72
-   ]
-  }
- }
 }

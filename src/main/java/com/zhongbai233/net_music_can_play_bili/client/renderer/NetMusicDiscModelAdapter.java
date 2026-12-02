@@ -15,12 +15,9 @@ import net.minecraft.core.Direction;
  * 将 NetMusic 自己烘焙的唱片子模型叠加到本模组唱片机机身上。
  *
  * <p>模型与 128×128 贴图始终从已加载的必需依赖 NetMusic 获取，本模组不复制或重打包其资源。
- * 下面的变换与 NetMusic 1.5.1 的唱片机渲染坐标一致；更换 Blockbench 机身后只需微调三个锚点常量。
+ * 水平位置随方块旋转，高度按第一稿机身的盘轴对齐。
  */
 final class NetMusicDiscModelAdapter {
-    private static final float MODEL_SCALE = (float) DiscPlacementPolicy.MODEL_SCALE;
-    /** Blockbench 中八根唱片条共享的目标枢轴高度：Y = 3.6199。 */
-    private static final double ANCHOR_Y = 1.3329083333333333D;
     private final ModelMusicPlayer.Block model;
 
     NetMusicDiscModelAdapter(BlockEntityRendererProvider.Context context) {
@@ -55,8 +52,8 @@ final class NetMusicDiscModelAdapter {
             DiscPlacementPolicy.forClockwiseQuarterTurns(clockwiseQuarterTurns);
 
         poseStack.pushPose();
-        poseStack.scale(MODEL_SCALE, MODEL_SCALE, MODEL_SCALE);
-        poseStack.translate(placement.anchorX(), ANCHOR_Y, placement.anchorZ());
+        // 上游盘轴 Y=17，实体模型翻转后将其放在机身顶面 Y=3。
+        poseStack.translate(placement.anchorX(), (17.0 + 3.0) / 16.0, placement.anchorZ());
         poseStack.mulPose(Axis.YP.rotationDegrees(180.0F - facing.get2DDataValue() * 90.0F));
         poseStack.mulPose(Axis.ZP.rotationDegrees(180.0F));
         collector.submitModel(model, state, poseStack, ModelMusicPlayer.TEXTURE,

@@ -1,5 +1,6 @@
 package com.zhongbai233.net_music_can_play_bili.client.renderer.video;
 
+import com.zhongbai233.net_music_can_play_bili.blockentity.ProjectionFrame;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -620,8 +621,9 @@ public final class VideoBillboardPreview extends VideoBillboardSessionSupport {
             return;
         }
 
-        float scale = projector != null ? Math.abs(projector.getProjectionScale()) : 1.0F;
         float aspect = width / (float) height;
+        float scale = projector == null ? 1.0F : ProjectionFrame.fittedScale(
+                projector.getProjectionScale(), projector.getFrameAspect(), aspect);
         float halfHeight = HEIGHT * scale * 0.5F;
         float halfWidth = halfHeight * aspect;
 
@@ -653,7 +655,7 @@ public final class VideoBillboardPreview extends VideoBillboardSessionSupport {
             }
 
             double yawRad = Math.toRadians(anchorYawDeg);
-            double pitchRad = Math.toRadians(projector != null ? projector.getProjectionPitch() : 0.0F);
+            double pitchRad = Math.toRadians(projector != null ? projector.billboardPitch() : 0.0F);
             float rightX = (float) Math.cos(yawRad);
             float rightZ = (float) Math.sin(yawRad);
             float forwardX = (float) -Math.sin(yawRad);

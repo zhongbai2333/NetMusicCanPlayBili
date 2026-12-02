@@ -1,22 +1,10 @@
 package com.zhongbai233.net_music_can_play_bili.bili;
 
+import java.util.List;
+
 /** Stateless JOC channel mapping, level statistics, and bed-speaker layout calculations. */
 final class DolbySpatialLayout {
     private DolbySpatialLayout() {
-    }
-
-    static float[][] buildJocDownmixBlock(float[][] pcmChannels, int pcmChannelCount, int jocChannelCount,
-            int offset) {
-        int[] map = channelMapForJoc(pcmChannelCount, jocChannelCount);
-        float[][] block = new float[map.length][256];
-        for (int channel = 0; channel < map.length; channel++) {
-            int source = map[channel];
-            if (source >= 0 && source < pcmChannels.length && offset < pcmChannels[source].length) {
-                System.arraycopy(pcmChannels[source], offset, block[channel], 0,
-                        Math.min(256, pcmChannels[source].length - offset));
-            }
-        }
-        return block;
     }
 
     static float[] rmsByObject(float[][] pcm, int count) {
@@ -97,11 +85,42 @@ final class DolbySpatialLayout {
         };
     }
 
+    /** 按音箱界面的声位编号给出坐标，输入声床仍保留解码顺序。缺少的声床位置和四个高度声位按同一半径补齐。 */
+    static float[][] computeRelayPositions(float[][] beds, float radius) {
+        float[][] surround = beds.length == 8 ? beds : compute7Point1Positions(radius);
+        float half = radius / 2;
+        float up = (float) (radius / Math.sqrt(2.0));
+        return new float[][] {
+                surround[0], surround[1], surround[2], surround[3],
+                beds.length == 6 ? beds[4] : surround[6], beds.length == 6 ? beds[5] : surround[7],
+                surround[4], surround[5], {-half, up, half}, {half, up, half},
+                {-half, up, -half}, {half, up, -half}
+        };
+    }
+
+    /** 从开启融合的音箱中选取与输入声床或对象坐标最近的一台。 */
+    static int nearestRelayIndex(float[] source, float[][] relayPositions, List<SpeakerAudioRelay> targets) {
+        int best = -1;
+        float nearest = Float.POSITIVE_INFINITY;
+        for (int i = 0; i < targets.size(); i++) {
+            int channel = targets.get(i).getChannelIndex();
+            if (channel < 0 || channel >= relayPositions.length) continue;
+            float[] target = relayPositions[channel];
+            float dx = source[0] - target[0], dy = source[1] - target[1], dz = source[2] - target[2];
+            float distanceSquared = dx * dx + dy * dy + dz * dz;
+            if (distanceSquared < nearest) {
+                nearest = distanceSquared;
+                best = i;
+            }
+        }
+        return best;
+    }
+
     static int centerChannelIndex(int channels) {
         return channels == 6 || channels == 8 ? 2 : 0;
     }
 
-    private static int[] channelMapForJoc(int pcmChannels, int jocChannels) {
+    static int[] channelMapForJoc(int pcmChannels, int jocChannels) {
         if (pcmChannels >= 6 && jocChannels == 5) {
             return new int[] { 0, 2, 1, 4, 5 };
         }

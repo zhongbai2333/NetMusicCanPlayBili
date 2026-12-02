@@ -4,6 +4,8 @@ import com.mojang.logging.LogUtils;
 import com.zhongbai233.net_music_can_play_bili.util.concurrent.MediaCloseProperties;
 import com.zhongbai233.net_music_can_play_bili.util.concurrent.NetMusicThreadFactory;
 import org.lwjgl.openal.AL10;
+import org.lwjgl.openal.ALC10;
+import org.lwjgl.openal.EXTEfx;
 import org.slf4j.Logger;
 
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -26,14 +28,15 @@ final class OpenALNativeDeleteQueue {
     private OpenALNativeDeleteQueue() {
     }
 
-    static void enqueue(int[] bedSources, int[] objectSources, int[][] bedBuffers, int[][] objectBuffers) {
+    static void enqueue(int[] bedSources, int[] objectSources, int[][] bedBuffers, int[][] objectBuffers,
+            int filter, long filterContext) {
         int sourceCount = countSources(bedSources) + countSources(objectSources);
         int bufferCount = countBuffers(bedBuffers) + countBuffers(objectBuffers);
-        if (sourceCount == 0 && bufferCount == 0) {
+        if (sourceCount == 0 && bufferCount == 0 && filter == 0) {
             return;
         }
         long operationId = AudioNativeCloseDiagnostics.global().begin(sourceCount, bufferCount, System.nanoTime());
-        PENDING.offer(new NativeResources(operationId, bedSources, objectSources, bedBuffers, objectBuffers));
+        PENDING.offer(new NativeResources(operationId, bedSources, objectSources, bedBuffers, objectBuffers, filter, filterContext));
         scheduleDrain();
     }
 
@@ -97,6 +100,9 @@ final class OpenALNativeDeleteQueue {
             sourceFailures += deleteSources(resources.objectSources());
             bufferFailures += deleteBuffers(resources.bedBuffers());
             bufferFailures += deleteBuffers(resources.objectBuffers());
+            if (resources.filter() != 0 && ALC10.alcGetCurrentContext() == resources.filterContext()) {
+                EXTEfx.alDeleteFilters(resources.filter());
+            }
         } finally {
             AudioNativeCloseDiagnostics.global().complete(resources.operationId(), System.nanoTime(),
                     sourceFailures, bufferFailures);
@@ -174,6 +180,6 @@ final class OpenALNativeDeleteQueue {
     }
 
     private record NativeResources(long operationId, int[] bedSources, int[] objectSources,
-            int[][] bedBuffers, int[][] objectBuffers) {
+            int[][] bedBuffers, int[][] objectBuffers, int filter, long filterContext) {
     }
 }

@@ -47,16 +47,31 @@ import java.util.Map;
 public class ModernTurntableBlock extends HorizontalDirectionalBlock implements EntityBlock {
     public static final BooleanProperty HAS_DISC = BooleanProperty.create("has_disc");
     public static final BooleanProperty PLAYING = BooleanProperty.create("playing");
-    private static final VoxelShape CABINET = Block.box(1, 0, 1, 15, 4, 15);
-    private static final Map<Direction, VoxelShape> CLOSED = Shapes.rotateHorizontal(
-            Shapes.or(CABINET, Block.box(1.4, 4, 2.2, 14.6, 7.2, 13.6)));
-    private static final Map<Direction, VoxelShape> OPEN = Shapes.rotateHorizontal(Shapes.or(CABINET,
-            Block.box(2.75, 4, 12.7, 13.25, 6.1, 14.7),
-            Block.box(1.4, 5.6, 13.8, 14.6, 8.1, 15.2),
-            Block.box(1.4, 8.1, 12.5, 14.6, 10.6, 14.2),
-            Block.box(1.4, 10.6, 11.2, 14.6, 13.1, 13),
-            Block.box(1.4, 13.1, 9.6, 14.6, 15.8, 11.8)));
+    private static final VoxelShape CABINET = Shapes.or(
+            Block.box(1, 0, 2, 15, 1, 14), Block.box(0, 1, 1, 16, 5, 15),
+            Block.box(2, 4.75, 14.625, 4, 6.25, 15.375), Block.box(12, 4.75, 14.625, 14, 6.25, 15.375));
+    private static final Map<Direction, VoxelShape> CLOSED = Shapes.rotateHorizontal(Shapes.or(CABINET,
+            Block.box(0, 5, 1, 16, 7, 15)));
+    private static final Map<Direction, VoxelShape> OPEN = Shapes.rotateHorizontal(openShape());
     private static final MapCodec<ModernTurntableBlock> CODEC = simpleCodec(ModernTurntableBlock::new);
+
+    /** 按导出的盖框绕后轴旋转，每两模型像素取一个包围盒，留出前侧取放唱片的空间。 */
+    private static VoxelShape openShape() {
+        double angle = Math.toRadians(40);
+        double sin = Math.sin(angle);
+        double cos = Math.cos(angle);
+        double hingeY = 6;
+        double hingeZ = 15;
+        VoxelShape[] strips = new VoxelShape[7];
+        for (int i = 0; i < strips.length; i++) {
+            double near = i * 2;
+            double far = near + 2;
+            // 盖框厚两像素，轴线距内外表面各一像素。
+            strips[i] = Block.box(0, hingeY + near * sin - cos, hingeZ - far * cos - sin,
+                                 16, hingeY + far * sin + cos, hingeZ - near * cos + sin);
+        }
+        return Shapes.or(CABINET, strips);
+    }
 
     public ModernTurntableBlock(Identifier id) {
         this(BlockBehaviour.Properties.of()

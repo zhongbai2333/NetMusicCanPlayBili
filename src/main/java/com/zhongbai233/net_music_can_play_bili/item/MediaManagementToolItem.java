@@ -222,6 +222,8 @@ public class MediaManagementToolItem extends Item {
             Consumer<Component> tooltip, TooltipFlag flag) {
         tooltip.accept(Component.translatable("tooltip.net_music_can_play_bili.media_tool.binding")
                 .withStyle(ChatFormatting.GRAY));
+        tooltip.accept(Component.translatable("tooltip.net_music_can_play_bili.media_tool.frame")
+                .withStyle(ChatFormatting.GRAY));
         tooltip.accept(Component.translatable("tooltip.net_music_can_play_bili.media_tool.report")
                 .withStyle(ChatFormatting.GRAY));
         UUID deviceId = readRememberedMp4(stack);

@@ -2,6 +2,8 @@ package com.zhongbai233.net_music_can_play_bili.blockentity;
 
 import com.zhongbai233.net_music_can_play_bili.init.ModBlockEntities;
 import com.zhongbai233.net_music_can_play_bili.link.AudioLinkIndex;
+import com.zhongbai233.net_music_can_play_bili.link.AudioPlaybackIndexSavedData;
+import net.minecraft.server.TickTask;
 import com.zhongbai233.net_music_can_play_bili.link.LinkHelper;
 import com.zhongbai233.net_music_can_play_bili.media.VideoSurfaceBrightness;
 import net.minecraft.core.BlockPos;
@@ -17,11 +19,12 @@ import javax.annotation.Nullable;
 /**
  * 视频投影仪方块实体
  */
-public class VideoProjectorBlockEntity extends SyncedBlockEntity {
+public class VideoProjectorBlockEntity extends SyncedBlockEntity implements ProjectorPlacement {
     private static final String LINK_KEY = "LinkedTarget";
     private static final String PROJ_YAW = "ProjYaw";
     private static final String PROJ_PITCH = "ProjPitch";
     private static final String PROJ_SCALE = "ProjScale";
+    private static final String FRAME_ASPECT = "ProjectionFrameAspect";
     private static final String PROJ_HEIGHT = "ProjHeight";
     private static final String PROJ_DISTANCE_X = "ProjDistanceX";
     private static final String PROJ_DISTANCE_Z = "ProjDistanceZ";
@@ -34,6 +37,7 @@ public class VideoProjectorBlockEntity extends SyncedBlockEntity {
     private float projectionYaw = 180.0F;
     private float projectionPitch = 0.0F;
     private float projectionScale = 1.0F;
+    private float frameAspect;
     private float projectionHeight = 1.8F;
     private float projectionDistanceX = 0.0F;
     private float projectionDistanceZ = 0.0F;
@@ -46,13 +50,8 @@ public class VideoProjectorBlockEntity extends SyncedBlockEntity {
     }
 
     public void linkTo(BlockPos turntablePos) {
-        if (level instanceof ServerLevel serverLevel) {
-            AudioLinkIndex.unregisterVideoProjector(serverLevel, worldPosition);
-        }
         this.linkedTurntablePos = turntablePos.immutable();
-        if (level instanceof ServerLevel serverLevel) {
-            AudioLinkIndex.registerVideoProjector(serverLevel, worldPosition, linkedTurntablePos);
-        }
+        syncServerLink();
         refreshClientLinkRegistration();
         markDirtyAndSync();
     }
@@ -61,11 +60,47 @@ public class VideoProjectorBlockEntity extends SyncedBlockEntity {
         if (level != null && level.isClientSide()) {
             com.zhongbai233.net_music_can_play_bili.link.ClientLinkRegistry.unlink(worldPosition);
         }
-        if (level instanceof ServerLevel serverLevel) {
-            AudioLinkIndex.unregisterVideoProjector(serverLevel, worldPosition);
-        }
         this.linkedTurntablePos = null;
+        syncServerLink();
         markDirtyAndSync();
+    }
+
+    private void syncServerLink() {
+        if (level instanceof ServerLevel server) {
+            if (linkedTurntablePos == null) AudioLinkIndex.unregisterVideoProjector(server, worldPosition);
+            else AudioLinkIndex.registerVideoProjector(server, worldPosition, linkedTurntablePos);
+            recordScreen(server, linkedTurntablePos);
+        }
+    }
+
+    /** 领地等模组可以回滚原版放置。在快照事务结束后，按该格最终留下的设备更新银幕索引。 */
+    private void recordScreen(ServerLevel level, @Nullable BlockPos source) {
+        if (level.captureBlockSnapshots || level.restoringBlockSnapshots) {
+            var server = level.getServer();
+            server.schedule(new TickTask(server.getTickCount(), () -> {
+                if (level.hasChunkAt(worldPosition)) {
+                    var sourceAfterPlacement = level.getBlockEntity(worldPosition) instanceof VideoProjectorBlockEntity survivor
+                            ? survivor.getLinkedTurntablePos() : null;
+                    AudioPlaybackIndexSavedData.get(level).setVideoProjectorSource(worldPosition, sourceAfterPlacement);
+                }
+            }));
+        } else {
+            AudioPlaybackIndexSavedData.get(level).setVideoProjectorSource(worldPosition, source);
+        }
+    }
+
+    @Override
+    public void onLoad() {
+        super.onLoad();
+        syncServerLink();
+    }
+
+    /** 拆除时取消银幕资格。普通区块卸载只释放实时播放索引。 */
+    @Override
+    public void preRemoveSideEffects(BlockPos pos, BlockState state) {
+        if (level instanceof ServerLevel server)
+            recordScreen(server, null);
+        super.preRemoveSideEffects(pos, state);
     }
 
     @Nullable
@@ -93,6 +128,33 @@ public class VideoProjectorBlockEntity extends SyncedBlockEntity {
     public void setProjectionPitch(float v) {
         this.projectionPitch = v;
         setChanged();
+    }
+
+    /** 框选幕布的宽高比，零表示旧版自由投影。 */
+    public float getFrameAspect() {
+        return frameAspect;
+    }
+
+    /** 一次替换幕布几何，保留绑定和播放选项。 */
+    public void applyFrame(ProjectionFrame frame) {
+        projectionDistanceX = frame.offsetX();
+        projectionHeight = frame.height();
+        projectionDistanceZ = frame.offsetZ();
+        projectionYaw = frame.yaw();
+        projectionPitch = 0;
+        projectionScale = frame.screenHeight() / ProjectionFrame.BASE_HEIGHT;
+        frameAspect = frame.width() / frame.screenHeight();
+        markDirtyAndSync();
+    }
+
+    /** 世界四边形的手写旋转使用与姿态矩阵相反的角度约定。 */
+    public float billboardYaw() {
+        return frameAspect > 0 ? -projectionYaw : projectionYaw;
+    }
+
+    /** 框选后手动微调的俯仰也要与方块实体渲染姿态一致。 */
+    public float billboardPitch() {
+        return frameAspect > 0 ? -projectionPitch : projectionPitch;
     }
 
     public float getProjectionScale() {
@@ -177,6 +239,7 @@ public class VideoProjectorBlockEntity extends SyncedBlockEntity {
                 LINK_KEY + "_has", LINK_KEY + "_x", LINK_KEY + "_y", LINK_KEY + "_z");
         output.putFloat(PROJ_YAW, projectionYaw);
         output.putFloat(PROJ_PITCH, projectionPitch);
+        output.putFloat(FRAME_ASPECT, frameAspect);
         output.putFloat(PROJ_SCALE, projectionScale);
         output.putFloat(PROJ_HEIGHT, projectionHeight);
         output.putFloat(PROJ_DISTANCE_X, projectionDistanceX);
@@ -194,6 +257,8 @@ public class VideoProjectorBlockEntity extends SyncedBlockEntity {
                 LINK_KEY + "_has", LINK_KEY + "_x", LINK_KEY + "_y", LINK_KEY + "_z");
         this.projectionYaw = input.getFloatOr(PROJ_YAW, 180.0F);
         this.projectionPitch = input.getFloatOr(PROJ_PITCH, 0.0F);
+        float savedAspect = input.getFloatOr(FRAME_ASPECT, 0.0F);
+        frameAspect = Float.isFinite(savedAspect) && savedAspect > 0 ? savedAspect : 0;
         this.projectionScale = input.getFloatOr(PROJ_SCALE, 1.0F);
         this.projectionHeight = input.getFloatOr(PROJ_HEIGHT, 1.8F);
         this.projectionDistanceX = input.getFloatOr(PROJ_DISTANCE_X, 0.0F);
@@ -202,9 +267,7 @@ public class VideoProjectorBlockEntity extends SyncedBlockEntity {
                 input.getFloatOr(PROJ_BRIGHTNESS, VideoSurfaceBrightness.DEFAULT));
         this.preferredQuality = input.getIntOr(PREFERRED_QUALITY, DEFAULT_PREFERRED_QUALITY);
         refreshClientLinkRegistration();
-        if (level instanceof ServerLevel serverLevel && linkedTurntablePos != null) {
-            AudioLinkIndex.registerVideoProjector(serverLevel, worldPosition, linkedTurntablePos);
-        }
+        syncServerLink();
         if (level != null && level.isClientSide()
                 && VideoProjectorClientRefreshPolicy.shouldRefresh(oldLinkedTurntablePos, linkedTurntablePos,
                     oldPreferredQuality, preferredQuality)) {

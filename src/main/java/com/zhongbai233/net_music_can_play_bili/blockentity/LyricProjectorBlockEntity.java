@@ -13,11 +13,12 @@ import net.minecraft.world.level.storage.ValueOutput;
 
 import javax.annotation.Nullable;
 
-public class LyricProjectorBlockEntity extends SyncedBlockEntity {
+public class LyricProjectorBlockEntity extends SyncedBlockEntity implements ProjectorPlacement {
     private static final String LINK_KEY = "LinkedTarget";
     private static final String PROJ_YAW = "ProjYaw";
     private static final String PROJ_PITCH = "ProjPitch";
     private static final String PROJ_SCALE = "ProjScale";
+    private static final String FRAME_ASPECT = "ProjectionFrameAspect";
     private static final String PROJ_HEIGHT = "ProjHeight";
     private static final String PROJ_DISTANCE_X = "ProjDistanceX";
     private static final String PROJ_DISTANCE_Z = "ProjDistanceZ";
@@ -33,6 +34,7 @@ public class LyricProjectorBlockEntity extends SyncedBlockEntity {
     private float projectionPitch = 0.0F;
     /** 文字缩放 0.25-3.0 */
     private float projectionScale = 1.0F;
+    private float frameAspect;
     /** 投影高度（方块上方偏移）-5.0~5.0 */
     private float projectionHeight = 1.2F;
     /** 投影 X 轴偏移 -5.0~5.0 */
@@ -125,6 +127,23 @@ public class LyricProjectorBlockEntity extends SyncedBlockEntity {
         setChanged();
     }
 
+    /** 框选幕布的宽高比，零表示旧版自由投影。 */
+    public float getFrameAspect() {
+        return frameAspect;
+    }
+
+    /** 一次替换幕布几何，保留绑定和播放选项。 */
+    public void applyFrame(ProjectionFrame frame) {
+        projectionDistanceX = frame.offsetX();
+        projectionHeight = frame.height();
+        projectionDistanceZ = frame.offsetZ();
+        projectionYaw = frame.yaw();
+        projectionPitch = 0;
+        projectionScale = frame.screenHeight() / ProjectionFrame.BASE_HEIGHT;
+        frameAspect = frame.width() / frame.screenHeight();
+        markDirtyAndSync();
+    }
+
     public float getProjectionScale() {
         return projectionScale;
     }
@@ -211,6 +230,7 @@ public class LyricProjectorBlockEntity extends SyncedBlockEntity {
                 LINK_KEY + "_has", LINK_KEY + "_x", LINK_KEY + "_y", LINK_KEY + "_z");
         output.putFloat(PROJ_YAW, projectionYaw);
         output.putFloat(PROJ_PITCH, projectionPitch);
+        output.putFloat(FRAME_ASPECT, frameAspect);
         output.putFloat(PROJ_SCALE, projectionScale);
         output.putFloat(PROJ_HEIGHT, projectionHeight);
         output.putFloat(PROJ_DISTANCE_X, projectionDistanceX);
@@ -226,6 +246,8 @@ public class LyricProjectorBlockEntity extends SyncedBlockEntity {
                 LINK_KEY + "_has", LINK_KEY + "_x", LINK_KEY + "_y", LINK_KEY + "_z");
         this.projectionYaw = input.getFloatOr(PROJ_YAW, 180.0F);
         this.projectionPitch = input.getFloatOr(PROJ_PITCH, 0.0F);
+        float savedAspect = input.getFloatOr(FRAME_ASPECT, 0.0F);
+        frameAspect = Float.isFinite(savedAspect) && savedAspect > 0 ? savedAspect : 0;
         this.projectionScale = input.getFloatOr(PROJ_SCALE, 1.0F);
         this.projectionHeight = input.getFloatOr(PROJ_HEIGHT, 1.2F);
         this.projectionDistanceX = input.getFloatOr(PROJ_DISTANCE_X, 0.0F);

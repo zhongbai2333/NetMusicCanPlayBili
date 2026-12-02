@@ -48,14 +48,12 @@ public class LiveStreamerBlock extends HorizontalDirectionalBlock implements Ent
     private static final MapCodec<LiveStreamerBlock> CODEC = simpleCodec(LiveStreamerBlock::new);
 
     private static final VoxelShape HOUSING = Shapes.or(
-            Block.box(3.55, 0, 5.4, 12.45, .62, 11.1),
-            Block.box(3, .57, 5, 13, 4.65, 11.5),
-            Block.box(3.19, 1.15, 4.53, 5.29, 3.67, 5.1));
+            Block.box(3, 0, 5, 13, 1, 12),
+            Block.box(2, 1, 4, 14, 6, 13),
+            Block.box(1, 4, 9, 4, 7, 12));
     private static final Map<Direction, VoxelShape> COLLISION = Shapes.rotateHorizontal(HOUSING);
     private static final Map<Direction, VoxelShape> OUTLINE = Shapes.rotateHorizontal(Shapes.or(HOUSING,
-            Block.box(4.07, 4.46, 9.37, 6.20, 5.42, 10.84),
-            Block.box(3.8, 5.35, 9.7, 5.62, 7.15, 10.47),
-            Block.box(2.82, 7, 9.7, 4.35, 8.70, 10.47)));
+            Block.box(2, 7, 10, 3, 12, 11)));
 
     public LiveStreamerBlock(Identifier id) {
         this(BlockBehaviour.Properties.of()

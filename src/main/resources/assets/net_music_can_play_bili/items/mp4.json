@@ -1,6 +1,19 @@
 {
   "model": {
-    "type": "minecraft:model",
-    "model": "net_music_can_play_bili:item/mp4"
+    "type": "minecraft:select",
+    "property": "minecraft:display_context",
+    "cases": [
+      {
+        "when": "none",
+        "model": {
+          "type": "minecraft:model",
+          "model": "net_music_can_play_bili:item/mp4_held"
+        }
+      }
+    ],
+    "fallback": {
+      "type": "minecraft:model",
+      "model": "net_music_can_play_bili:item/mp4"
+    }
   }
 }

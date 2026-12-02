@@ -4,6 +4,7 @@ import com.zhongbai233.net_music_can_play_bili.client.audio.ClientAudioEndpointI
 import com.zhongbai233.net_music_can_play_bili.link.AudioPlaybackIndexSavedData;
 import com.zhongbai233.net_music_can_play_bili.media.sync.PlaybackSourceId;
 import com.zhongbai233.net_music_can_play_bili.media.audio.AreaAudioZone;
+import com.zhongbai233.net_music_can_play_bili.media.audio.SeatCalibration;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -113,12 +114,20 @@ public record AudioEndpointSnapshotPacket(UUID sourceId, BlockPos sourcePos, Are
     }
 
     public record Endpoint(UUID endpointId, BlockPos pos, int channelIndex, float volume,
-            boolean autoMixJoc, float maxDistance, long revision, AreaAudioZone zone) {
+            boolean autoMixJoc, float maxDistance, long revision, AreaAudioZone zone, float calibrationDb,
+            int emissionDirection, int seatDelayMicros) {
+        public Endpoint(UUID id, BlockPos pos, int channel, float volume, boolean joc, float distance, long revision,
+                AreaAudioZone zone) {
+            this(id, pos, channel, volume, joc, distance, revision, zone, 0, 0, 0);
+        }
+
         public Endpoint {
             Objects.requireNonNull(endpointId, "endpointId");
             pos = Objects.requireNonNull(pos, "pos").immutable();
             volume = Math.clamp(volume, 0.0F, 2.0F);
             maxDistance = Math.clamp(maxDistance, 1.0F, 256.0F);
+            calibrationDb = SeatCalibration.clampDb(calibrationDb);
+            seatDelayMicros = SeatCalibration.clampDelay(seatDelayMicros);
             revision = Math.max(0L, revision);
             zone = Objects.requireNonNull(zone, "zone");
         }
@@ -132,13 +141,13 @@ public record AudioEndpointSnapshotPacket(UUID sourceId, BlockPos sourcePos, Are
         static Endpoint from(AudioPlaybackIndexSavedData.EndpointEntry entry) {
             return new Endpoint(entry.endpointId(), BlockPos.of(entry.endpointPos()), entry.channelIndex(),
                     entry.volume(), entry.autoMixJoc(), entry.maxDistance(), entry.revision(),
-                    AreaAudioZone.unrestricted());
+                    AreaAudioZone.unrestricted(), entry.calibrationDb(), entry.emissionDirection(), entry.seatDelayMicros());
         }
 
         static Endpoint decode(RegistryFriendlyByteBuf buffer) {
             return new Endpoint(buffer.readUUID(), BlockPos.STREAM_CODEC.decode(buffer), buffer.readVarInt(),
                     buffer.readFloat(), buffer.readBoolean(), buffer.readFloat(), buffer.readVarLong(),
-                    AreaAudioZoneCodec.decode(buffer));
+                    AreaAudioZoneCodec.decode(buffer), buffer.readFloat(), buffer.readInt(), buffer.readVarInt());
         }
 
         void encode(RegistryFriendlyByteBuf buffer) {
@@ -150,6 +159,9 @@ public record AudioEndpointSnapshotPacket(UUID sourceId, BlockPos sourcePos, Are
             buffer.writeFloat(maxDistance);
             buffer.writeVarLong(revision);
             AreaAudioZoneCodec.encode(buffer, zone);
+            buffer.writeFloat(calibrationDb);
+            buffer.writeInt(emissionDirection);
+            buffer.writeVarInt(seatDelayMicros);
         }
     }
 }

@@ -5,19 +5,14 @@ import com.zhongbai233.net_music_can_play_bili.client.audio.ClientAudioOutputReg
 import net.minecraft.core.BlockPos;
 
 import javax.sound.sampled.AudioFormat;
-import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.UUID;
 
 public final class DolbyEc3Pipeline extends AbstractAudioPipeline {
-    private static final int STREAM_BUFFER_SIZE = 256 * 1024;
-    private static final int EC3_MAX_FRAME_SIZE = 4096;
-    private static final int EC3_SCAN_TAIL_SIZE = 8;
-
     private final AudioFormat format = new AudioFormat(48000, 16, 2, true, false);
-    private final AtomicBoolean ownerClosed;
+    private final Eac3AccessUnitReader accessUnits;
     private final AtomicBoolean cleaned = new AtomicBoolean(false);
     private final DolbyAudioHandler dolby;
     private long skipFramesRemaining;
@@ -51,8 +46,8 @@ public final class DolbyEc3Pipeline extends AbstractAudioPipeline {
     public DolbyEc3Pipeline(String container, AtomicBoolean ownerClosed, BlockPos sourcePos, float startOffsetSeconds,
             float timelineStartOffsetSeconds, String sessionId, UUID ownerId) {
         super(container, "ec-3", "Dolby Atmos", true);
-        this.ownerClosed = ownerClosed;
         this.dolby = new DolbyAudioHandler();
+        this.accessUnits = new Eac3AccessUnitReader(ownerClosed::get, this::enqueueAccessUnit);
         this.skipFramesRemaining = skipFrames(startOffsetSeconds);
         ClientAudioOutputRegistry.register(dolby, sourcePos, timelineStartOffsetSeconds, sessionId, ownerId);
     }
@@ -63,14 +58,16 @@ public final class DolbyEc3Pipeline extends AbstractAudioPipeline {
     }
 
     @Override
+    public void onMoof(int[] sampleSizes) {
+        accessUnits.beginFragment(sampleSizes);
+    }
+
+    @Override
     public long onMdat(InputStream input, long length) throws IOException {
-        Ec3ScanStats stats = scanEc3FramesFromStream(input, length);
-        if (stats.framesFound() > 0 || length < 0) {
-            mdatBoxes++;
-            mdatBytes += stats.bytesRead();
-            ec3Frames += stats.framesFound();
-        }
-        return stats.framesFound();
+        long before = ec3Frames;
+        mdatBytes += accessUnits.read(input, length);
+        mdatBoxes++;
+        return ec3Frames - before;
     }
 
     @Override
@@ -92,7 +89,10 @@ public final class DolbyEc3Pipeline extends AbstractAudioPipeline {
     }
 
     @Override
-    public void finish() { dolby.finishInput(); }
+    public void finish() {
+        accessUnits.finish();
+        dolby.finishInput();
+    }
 
     @Override
     public void close() {
@@ -102,86 +102,13 @@ public final class DolbyEc3Pipeline extends AbstractAudioPipeline {
         }
     }
 
-    private Ec3ScanStats scanEc3FramesFromStream(InputStream in, long length) throws IOException {
-        byte[] readBuffer = new byte[STREAM_BUFFER_SIZE];
-        byte[] scanBuffer = new byte[STREAM_BUFFER_SIZE + EC3_MAX_FRAME_SIZE + EC3_SCAN_TAIL_SIZE];
-        int carry = 0;
-        long remaining = length;
-        long bytesRead = 0L;
-        long framesFound = 0L;
-
-        while (!ownerClosed.get() && (length < 0 || remaining > 0)) {
-            int toRead = length < 0 ? readBuffer.length : (int) Math.min(readBuffer.length, remaining);
-            int n = in.read(readBuffer, 0, toRead);
-            if (n < 0) {
-                if (length >= 0 && remaining > 0) {
-                    throw new EOFException("EOF while reading EC-3 payload");
-                }
-                break;
-            }
-
-            bytesRead += n;
-            if (length >= 0) {
-                remaining -= n;
-            }
-            System.arraycopy(readBuffer, 0, scanBuffer, carry, n);
-
-            int scanLen = carry + n;
-            Ec3ChunkScanResult result = scanEc3FramesInto(scanBuffer, scanLen);
-            framesFound += result.framesFound();
-
-            carry = Math.min(result.carryLength(), EC3_MAX_FRAME_SIZE + EC3_SCAN_TAIL_SIZE);
-            if (carry > 0) {
-                System.arraycopy(scanBuffer, scanLen - carry, scanBuffer, 0, carry);
-            }
+    /** 跳播和计数按一个时间点的完整访问单元计算，依赖子流不另占一帧。 */
+    private void enqueueAccessUnit(byte[] unit) {
+        if (skipFramesRemaining > 0) {
+            skipFramesRemaining--;
+        } else if (dolby.enqueueFrame(unit)) {
+            ec3Frames++;
         }
-
-        return new Ec3ScanStats(bytesRead, framesFound);
-    }
-
-    private Ec3ChunkScanResult scanEc3FramesInto(byte[] data, int len) {
-        int pos = 0;
-        int carryStart = Math.max(0, len - EC3_SCAN_TAIL_SIZE);
-        long framesFound = 0L;
-
-        while (pos < len - 1) {
-            if ((data[pos] & 0xFF) == 0x0B && (data[pos + 1] & 0xFF) == 0x77) {
-                if (pos + 4 > len) {
-                    carryStart = pos;
-                    break;
-                }
-
-                int fszRaw = ((data[pos + 2] & 0x07) << 8) | (data[pos + 3] & 0xFF);
-                int fsz = (fszRaw + 1) * 2;
-                if (fsz >= 16 && fsz <= EC3_MAX_FRAME_SIZE) {
-                    if (pos + fsz > len) {
-                        carryStart = pos;
-                        break;
-                    }
-
-                    byte[] ec3Frame = new byte[fsz];
-                    System.arraycopy(data, pos, ec3Frame, 0, fsz);
-                    if (skipFramesRemaining > 0L) {
-                        skipFramesRemaining--;
-                    } else if (dolby.enqueueFrame(ec3Frame)) {
-                        framesFound++;
-                    }
-                    pos += fsz;
-                    carryStart = Math.max(pos, len - EC3_SCAN_TAIL_SIZE);
-                    continue;
-                }
-            }
-            pos++;
-        }
-
-        int carryLength = Math.max(0, len - Math.min(carryStart, len));
-        return new Ec3ChunkScanResult(framesFound, carryLength);
-    }
-
-    private record Ec3ScanStats(long bytesRead, long framesFound) {
-    }
-
-    private record Ec3ChunkScanResult(long framesFound, int carryLength) {
     }
 
     private static long skipFrames(float seconds) {

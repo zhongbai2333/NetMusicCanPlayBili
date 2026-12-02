@@ -55,6 +55,12 @@ public final class VideoPerformanceMonitor {
         started = true;
     }
 
+    /** 保留旧画面等待解码器换代时，旧窗口不得参与回退判定或发布原生采样。 */
+    synchronized void endCandidate() {
+        started = false;
+        observationEpoch++;
+    }
+
     public synchronized void pause(long nowNanos) {
         if (started && suspendedStartedNanos == 0L) {
             suspendedStartedNanos = Math.max(startedNanos, nowNanos);

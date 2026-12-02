@@ -1,5 +1,6 @@
 package com.zhongbai233.net_music_can_play_bili.client;
 
+import com.zhongbai233.net_music_can_play_bili.media.audio.ReflectionPerformanceMonitor;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
@@ -8,6 +9,8 @@ import com.mojang.brigadier.context.CommandContext;
 import com.zhongbai233.net_music_can_play_bili.bili.BiliConfig;
 import com.zhongbai233.net_music_can_play_bili.bili.BiliPlaybackDiagnostics;
 import com.zhongbai233.net_music_can_play_bili.client.audio.ClientAudioOutputRegistry;
+import com.zhongbai233.net_music_can_play_bili.client.audio.SpeakerRayDebug;
+import com.zhongbai233.net_music_can_play_bili.media.audio.OpenALSpatialAudio;
 import com.zhongbai233.net_music_can_play_bili.client.pad.PadMapClientCache;
 import com.zhongbai233.net_music_can_play_bili.gui.HolographicScreenConfigTestScreen;
 import com.zhongbai233.net_music_can_play_bili.gui.VideoPlaceholderDebugScreen;
@@ -45,12 +48,138 @@ public final class NetMusicClientCommands {
     private static LiteralArgumentBuilder<CommandSourceStack> clientRoot(String name) {
         return literal(name)
                 .then(literal("status").executes(NetMusicClientCommands::showPlaybackStatus))
+                .then(literal("acoustics")
+                        .executes(ctx -> showSpeakerAcoustics())
+                        .then(literal("on").executes(ctx -> setSpeakerAcoustics(true)))
+                        .then(literal("off").executes(ctx -> setSpeakerAcoustics(false)))
+                        .then(literal("monitor").executes(ctx -> showReflectionMonitor()))
+                        .then(literal("reflections")
+                                .executes(ctx -> showSpeakerAcoustics())
+                                .then(literal("on").executes(ctx -> setSpeakerReflections(true)))
+                                .then(literal("off").executes(ctx -> setSpeakerReflections(false)))
+                                .then(literal("budget").executes(ctx -> showSpeakerAcoustics())
+                                        .then(literal("auto").executes(ctx -> setReflectionBudget(0)))
+                                        .then(argument("paths", IntegerArgumentType.integer(8, BiliConfig.MAX_ACOUSTIC_PATHS))
+                                                .executes(ctx -> setReflectionBudget(IntegerArgumentType.getInteger(ctx, "paths"))))))
+                        .then(literal("diffraction")
+                                .executes(ctx -> showSpeakerAcoustics())
+                                .then(literal("on").executes(ctx -> setSpeakerDiffraction(true)))
+                                .then(literal("off").executes(ctx -> setSpeakerDiffraction(false))))
+                        .then(literal("crossover")
+                                .executes(ctx -> showCrossover())
+                                .then(literal("on").executes(ctx -> setCrossover(true)))
+                                .then(literal("off").executes(ctx -> setCrossover(false))))
+                        .then(literal("reverb")
+                                .executes(ctx -> showSpeakerAcoustics())
+                                .then(literal("on").executes(ctx -> setSpeakerReverb(true)))
+                                .then(literal("off").executes(ctx -> setSpeakerReverb(false))))
+                        .then(literal("debug")
+                                .executes(ctx -> setSpeakerRayDebug(!SpeakerRayDebug.isEnabled()))
+                                .then(literal("on").executes(ctx -> setSpeakerRayDebug(true)))
+                                .then(literal("off").executes(ctx -> setSpeakerRayDebug(false)))
+                                .then(literal("freeze").executes(ctx -> freezeSpeakerRays()))))
                 .then(hologlassCommands())
                 .then(padCommands())
                 .then(videoCommands())
                 .then(debugCommands())
                 .then(benchCommands())
                 .then(dolbyCommands());
+    }
+
+    /** 即时切换本地实体音箱效果，保留当前播放时间线。 */
+    private static int setSpeakerAcoustics(boolean enabled) {
+        ReflectionPerformanceMonitor.CLIENT.interrupt();
+        BiliConfig.speakerOcclusionEnabled = enabled;
+        if (!enabled) SpeakerRayDebug.clearSamples();
+        BiliConfig.save();
+        return showSpeakerAcoustics();
+    }
+
+    private static int setSpeakerReflections(boolean enabled) {
+        ReflectionPerformanceMonitor.CLIENT.interrupt();
+        BiliConfig.speakerReflectionsEnabled = enabled;
+        if (!enabled) SpeakerRayDebug.clearReflections();
+        BiliConfig.save();
+        return showSpeakerAcoustics();
+    }
+
+    private static int setReflectionBudget(int paths) {
+        ReflectionPerformanceMonitor.CLIENT.reset();
+        BiliConfig.speakerReflectionBudget = paths;
+        OpenALSpatialAudio.applyReflectionBudget();
+        BiliConfig.save();
+        return showSpeakerAcoustics();
+    }
+
+    private static int setSpeakerDiffraction(boolean enabled) {
+        BiliConfig.speakerDiffractionEnabled = enabled;
+        if (!enabled) SpeakerRayDebug.clearDiffraction();
+        BiliConfig.save();
+        return showSpeakerAcoustics();
+    }
+
+    private static int setSpeakerReverb(boolean enabled) {
+        BiliConfig.speakerReverbEnabled = enabled;
+        BiliConfig.save();
+        return showSpeakerAcoustics();
+    }
+
+    private static int setCrossover(boolean enabled) {
+        BiliConfig.speakerBassManagementEnabled = enabled;
+        BiliConfig.save();
+        return showCrossover();
+    }
+
+    private static int showCrossover() {
+        feedback(Component.translatable("message.net_music_can_play_bili.speaker_crossover",
+                Component.translatable(BiliConfig.speakerBassManagementEnabled ? "options.on" : "options.off")));
+        return 1;
+    }
+
+    private static int showSpeakerAcoustics() {
+        showCrossover();
+        feedback(Component.translatable("message.net_music_can_play_bili.speaker_acoustics",
+                Component.translatable(BiliConfig.speakerOcclusionEnabled ? "options.on" : "options.off")));
+        feedback(Component.translatable("message.net_music_can_play_bili.speaker_reflections",
+                Component.translatable(BiliConfig.speakerReflectionsEnabled ? "options.on" : "options.off")));
+        showReflectionMonitor();
+        feedback(Component.translatable("message.net_music_can_play_bili.speaker_diffraction",
+                Component.translatable(BiliConfig.speakerDiffractionEnabled ? "options.on" : "options.off")));
+        feedback(Component.translatable("message.net_music_can_play_bili.speaker_reverb",
+                Component.translatable(BiliConfig.speakerReverbEnabled ? "options.on" : "options.off")));
+        return 1;
+    }
+
+    /** 查看本机此刻的预算和最近一次实际播放窗口的测量结果。 */
+    private static int showReflectionMonitor() {
+        feedback(Component.translatable("message.net_music_can_play_bili.speaker_reflection_budget",
+                BiliConfig.speakerReflectionBudget == 0 ? Component.translatable("message.net_music_can_play_bili.budget_auto", BiliConfig.acousticPathLimit())
+                        : Component.literal(Integer.toString(BiliConfig.speakerReflectionBudget))));
+        var metrics = ReflectionPerformanceMonitor.CLIENT.snapshot();
+        String prefix = "message.net_music_can_play_bili.monitor.";
+        feedback(Component.translatable(prefix + "report", Component.translatable(prefix + (BiliConfig.speakerReflectionBudget == 0 ? metrics.state() : "manual")),
+                metrics.playing(), metrics.demand(), Math.round(metrics.worldMillis() * 10) / 10.0,
+                Math.round(metrics.audioMillis() * 10) / 10.0, Math.round(metrics.frameMillis() * 10) / 10.0,
+                Component.translatable(prefix + metrics.cause())));
+        return 1;
+    }
+
+    /** 切换本机射线显示，仅在有实际声学采样时产生线段。 */
+    private static int setSpeakerRayDebug(boolean enabled) {
+        SpeakerRayDebug.setEnabled(enabled);
+        feedback(Component.translatable(enabled ? "message.net_music_can_play_bili.rays.on"
+                : "message.net_music_can_play_bili.rays.off"));
+        if (enabled && !BiliConfig.speakerOcclusionEnabled) {
+            feedback(Component.translatable("message.net_music_can_play_bili.rays.need_acoustics"));
+        }
+        return 1;
+    }
+
+    /** 固定世界坐标，让玩家可以走开观察同一组射线。 */
+    private static int freezeSpeakerRays() {
+        boolean frozen = SpeakerRayDebug.freeze();
+        feedback(frozen ? SpeakerRayDebug.frozenSummary() : Component.translatable("message.net_music_can_play_bili.rays.empty"));
+        return frozen ? 1 : 0;
     }
 
     private static LiteralArgumentBuilder<CommandSourceStack> debugCommands() {

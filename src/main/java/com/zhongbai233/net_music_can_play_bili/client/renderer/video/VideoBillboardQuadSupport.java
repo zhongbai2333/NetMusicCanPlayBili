@@ -1,5 +1,6 @@
 package com.zhongbai233.net_music_can_play_bili.client.renderer.video;
 
+import com.zhongbai233.net_music_can_play_bili.blockentity.ProjectionFrame;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -71,8 +72,9 @@ abstract class VideoBillboardQuadSupport extends VideoBillboardState {
     protected static PreviewQuad computePreviewQuad(Minecraft minecraft, Camera camera,
             VideoProjectorBlockEntity projector,
             int textureWidth, int textureHeight, boolean cameraRelative, boolean forceWorldAnchored) {
-        float scale = projector != null ? Math.abs(projector.getProjectionScale()) : 1.0F;
         float aspect = textureWidth / (float) textureHeight;
+        float scale = projector == null ? 1.0F : ProjectionFrame.fittedScale(
+                projector.getProjectionScale(), projector.getFrameAspect(), aspect);
         float halfHeight = HEIGHT * scale * 0.5F;
         float halfWidth = halfHeight * aspect;
 
@@ -104,7 +106,7 @@ abstract class VideoBillboardQuadSupport extends VideoBillboardState {
             }
 
             double yawRad = Math.toRadians(anchorYawDeg);
-            double pitchRad = Math.toRadians(projector != null ? projector.getProjectionPitch() : 0.0F);
+            double pitchRad = Math.toRadians(projector != null ? projector.billboardPitch() : 0.0F);
             float rightX = (float) Math.cos(yawRad);
             float rightZ = (float) Math.sin(yawRad);
             float forwardX = (float) -Math.sin(yawRad);
@@ -172,7 +174,7 @@ abstract class VideoBillboardQuadSupport extends VideoBillboardState {
             anchorX = pos.getX() + 0.5D + projector.getProjectionDistanceX();
             anchorY = pos.getY() + projector.getProjectionHeight();
             anchorZ = pos.getZ() + 0.5D + projector.getProjectionDistanceZ();
-            anchorYawDeg = projector.getProjectionYaw();
+            anchorYawDeg = projector.billboardYaw();
             anchorInitialized = true;
             return true;
         }
@@ -371,18 +373,18 @@ abstract class VideoBillboardQuadSupport extends VideoBillboardState {
     protected static boolean isProjectorWithinRenderDistance(Vec3 cameraPos, VideoProjectorBlockEntity projector,
             double centerX, double centerY, double centerZ, double aspect) {
         var bounds = ProjectorScreenBounds.aroundCenter(centerX, centerY, centerZ,
-                projector.getProjectionYaw(), projector.getProjectionPitch(),
-                projector.getProjectionScale(), aspect, 0.0D);
+                projector.billboardYaw(), projector.billboardPitch(),
+                projector.getProjectionScale(), projector.getFrameAspect() > 0 ? projector.getFrameAspect() : aspect, 0.0D);
         return ProjectorScreenBounds.distanceToSqr(bounds, cameraPos) <= MAX_RENDER_DISTANCE_SQR;
     }
 
     protected static List<Vec3> projectorVisibilitySamples(VideoProjectorBlockEntity projector,
             double centerX, double centerY, double centerZ, double aspect) {
-        float scale = Math.abs(projector.getProjectionScale());
+        float scale = ProjectionFrame.fittedScale(projector.getProjectionScale(), projector.getFrameAspect(), aspect);
         double halfHeight = HEIGHT * scale * 0.5D * VIEW_SAMPLE_EDGE_SCALE;
         double halfWidth = halfHeight * Math.max(0.125D, Math.min(8.0D, aspect));
-        double yawRad = Math.toRadians(projector.getProjectionYaw());
-        double pitchRad = Math.toRadians(projector.getProjectionPitch());
+        double yawRad = Math.toRadians(projector.billboardYaw());
+        double pitchRad = Math.toRadians(projector.billboardPitch());
         double rightX = Math.cos(yawRad);
         double rightZ = Math.sin(yawRad);
         double forwardX = -Math.sin(yawRad);
@@ -417,8 +419,8 @@ abstract class VideoBillboardQuadSupport extends VideoBillboardState {
         double centerY = pos.getY() + projector.getProjectionHeight();
         double centerZ = pos.getZ() + 0.5D + projector.getProjectionDistanceZ();
         var bounds = ProjectorScreenBounds.aroundCenter(centerX, centerY, centerZ,
-                projector.getProjectionYaw(), projector.getProjectionPitch(),
-                projector.getProjectionScale(), 16.0D / 9.0D, 0.0D);
+                projector.billboardYaw(), projector.billboardPitch(),
+                projector.getProjectionScale(), projector.getFrameAspect() > 0 ? projector.getFrameAspect() : 16.0D / 9.0D, 0.0D);
         Vec3 cameraPos = camera.position();
         Vec3 velocity = minecraft.player.getDeltaMovement();
         return VideoVisibilityTrendPredictor.shouldPrewarm(
