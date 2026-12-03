@@ -27,13 +27,13 @@ import java.util.UUID;
 
 /** Discovers active MP4 sources and relocates sessions when their physical holder changes. */
 final class MP4PlaybackSourceDiscovery {
-    private final MP4PlaybackSourceSessionRegistry<MP4PlaybackSyncManager.Session> sessions;
+    private final MP4PlaybackSourceSessionRegistry<MP4PlaybackSession> sessions;
     private final double syncRange;
     private final DiscoveredSourceStarter starter;
     private final MigratedSessionPublisher publisher;
 
     MP4PlaybackSourceDiscovery(
-            MP4PlaybackSourceSessionRegistry<MP4PlaybackSyncManager.Session> sessions,
+            MP4PlaybackSourceSessionRegistry<MP4PlaybackSession> sessions,
             double syncRange,
             DiscoveredSourceStarter starter,
             MigratedSessionPublisher publisher) {
@@ -68,8 +68,8 @@ final class MP4PlaybackSourceDiscovery {
         scanMenuSlots(level, serverPlayer, menu);
     }
 
-    MP4PlaybackSyncManager.Session relocateSession(MinecraftServer server,
-            MP4PlaybackSyncManager.Session session, long gameTime) {
+    MP4PlaybackSession relocateSession(MinecraftServer server,
+            MP4PlaybackSession session, long gameTime) {
         if (server == null || session == null) {
             return null;
         }
@@ -104,7 +104,7 @@ final class MP4PlaybackSourceDiscovery {
                         && deviceState(level, indexed.stack(), session.sourceId()).playing()) {
                     return session.fromResolved(level, indexed, gameTime);
                 }
-                MP4PlaybackSyncManager.Session menuSession = relocateToOpenMenu(level, player, session, gameTime);
+                MP4PlaybackSession menuSession = relocateToOpenMenu(level, player, session, gameTime);
                 if (menuSession != null) {
                     return menuSession;
                 }
@@ -113,8 +113,8 @@ final class MP4PlaybackSourceDiscovery {
         return null;
     }
 
-    MP4PlaybackSyncManager.Session refreshActiveSource(MinecraftServer server,
-            MP4PlaybackSyncManager.Session session, long gameTime) {
+    MP4PlaybackSession refreshActiveSource(MinecraftServer server,
+            MP4PlaybackSession session, long gameTime) {
         if (server == null || session == null) {
             return null;
         }
@@ -130,7 +130,7 @@ final class MP4PlaybackSourceDiscovery {
                 if (PadItem.isPad(padStack)) {
                     return session.asPlayerSource(player, gameTime);
                 }
-                MP4PlaybackSyncManager.Session menuSession = relocateToOpenMenu(level, player, session, gameTime);
+                MP4PlaybackSession menuSession = relocateToOpenMenu(level, player, session, gameTime);
                 if (menuSession != null) {
                     return menuSession;
                 }
@@ -146,87 +146,91 @@ final class MP4PlaybackSourceDiscovery {
         return PadItem.isPad(stack) && deviceId != null && deviceId.equals(PadItem.readDeviceId(stack));
     }
 
-    static ItemStack stack(ServerLevel level, MP4PlaybackSyncManager.Session session) {
-        MP4DeviceLocationIndex.ResolvedLocation indexed = MP4DeviceLocationIndex.resolve(level, session.sourceId())
+    static ItemStack stack(ServerLevel level, MP4PlaybackSession session) {
+        return stack(level, session.sourceId(), session.location());
+    }
+
+    static ItemStack stack(ServerLevel level, UUID deviceId, MP4PlaybackSession.Location location) {
+        MP4DeviceLocationIndex.ResolvedLocation indexed = MP4DeviceLocationIndex.resolve(level, deviceId)
                 .orElse(null);
         if (indexed != null && indexed.stack().getItem() instanceof MP4Item) {
             return indexed.stack();
         }
-        if (session.sourceType() == ClientMediaSyncPayload.SOURCE_ITEM) {
-            if (level.getEntity(session.sourceEntityId()) instanceof ItemEntity item) {
-                MP4DeviceLocationIndex.recordItemEntity(level, item, session.sourceId());
+        if (location.sourceType() == ClientMediaSyncPayload.SOURCE_ITEM) {
+            if (level.getEntity(location.sourceEntityId()) instanceof ItemEntity item) {
+                MP4DeviceLocationIndex.recordItemEntity(level, item, deviceId);
                 return item.getItem();
             }
         }
-        if (session.sourceType() == ClientMediaSyncPayload.SOURCE_BLOCK
-                && level.getBlockEntity(session.sourcePos()) instanceof Container container
-                && session.containerSlot() >= 0 && session.containerSlot() < container.getContainerSize()) {
-            MP4DeviceLocationIndex.recordBlockContainer(level, session.sourcePos(), session.containerSlot(), session.sourceId());
-            return container.getItem(session.containerSlot());
+        if (location.sourceType() == ClientMediaSyncPayload.SOURCE_BLOCK
+                && level.getBlockEntity(location.sourcePos()) instanceof Container container
+                && location.containerSlot() >= 0 && location.containerSlot() < container.getContainerSize()) {
+            MP4DeviceLocationIndex.recordBlockContainer(level, location.sourcePos(), location.containerSlot(), deviceId);
+            return container.getItem(location.containerSlot());
         }
-        if (session.sourceType() == ClientMediaSyncPayload.SOURCE_CONTAINER_ENTITY
-                && level.getEntity(session.sourceEntityId()) instanceof Entity entity
+        if (location.sourceType() == ClientMediaSyncPayload.SOURCE_CONTAINER_ENTITY
+                && level.getEntity(location.sourceEntityId()) instanceof Entity entity
                 && entity instanceof Container container
-                && session.containerSlot() >= 0 && session.containerSlot() < container.getContainerSize()) {
-            MP4DeviceLocationIndex.recordContainerEntity(level, entity, session.containerSlot(), session.sourceId());
-            return container.getItem(session.containerSlot());
+                && location.containerSlot() >= 0 && location.containerSlot() < container.getContainerSize()) {
+            MP4DeviceLocationIndex.recordContainerEntity(level, entity, location.containerSlot(), deviceId);
+            return container.getItem(location.containerSlot());
         }
-        ServerPlayer player = level.getServer().getPlayerList().getPlayer(session.sourceId());
+        ServerPlayer player = level.getServer().getPlayerList().getPlayer(deviceId);
         if (player == null) {
             for (ServerPlayer candidate : level.players()) {
-                ItemStack stack = MP4Item.findByDeviceId(candidate, session.sourceId());
+                ItemStack stack = MP4Item.findByDeviceId(candidate, deviceId);
                 if (stack.getItem() instanceof MP4Item) {
                     return stack;
                 }
-                ItemStack padStack = PadItem.findByDeviceId(candidate, session.sourceId());
+                ItemStack padStack = PadItem.findByDeviceId(candidate, deviceId);
                 if (PadItem.isPad(padStack)) {
                     return padStack;
                 }
             }
             return ItemStack.EMPTY;
         }
-        ItemStack stack = MP4Item.findByDeviceId(player, session.sourceId());
+        ItemStack stack = MP4Item.findByDeviceId(player, deviceId);
         if (stack.getItem() instanceof MP4Item) {
             return stack;
         }
-        return PadItem.findByDeviceId(player, session.sourceId());
+        return PadItem.findByDeviceId(player, deviceId);
     }
 
-    static SourcePosition sourcePosition(ServerLevel level, MP4PlaybackSyncManager.Session session) {
-        if (session.sourceType() == ClientMediaSyncPayload.SOURCE_ITEM) {
-            if (level.getEntity(session.sourceEntityId()) instanceof ItemEntity item) {
+    static SourcePosition sourcePosition(ServerLevel level, MP4PlaybackSession session) {
+        if (session.location().sourceType() == ClientMediaSyncPayload.SOURCE_ITEM) {
+            if (level.getEntity(session.location().sourceEntityId()) instanceof ItemEntity item) {
                 MP4DeviceLocationIndex.recordItemEntity(level, item, session.sourceId());
                 return new SourcePosition(item.getId(), item.getX(), item.getY() + 0.25D, item.getZ());
             }
         }
-        if (session.sourceType() == ClientMediaSyncPayload.SOURCE_BLOCK) {
-            return new SourcePosition(-1, session.sourcePos().getX() + 0.5D, session.sourcePos().getY() + 0.5D,
-                    session.sourcePos().getZ() + 0.5D);
+        if (session.location().sourceType() == ClientMediaSyncPayload.SOURCE_BLOCK) {
+            return new SourcePosition(-1, session.location().sourcePos().getX() + 0.5D, session.location().sourcePos().getY() + 0.5D,
+                    session.location().sourcePos().getZ() + 0.5D);
         }
-        if (session.sourceType() == ClientMediaSyncPayload.SOURCE_CONTAINER_ENTITY
-                && level.getEntity(session.sourceEntityId()) instanceof Entity entity) {
-            MP4DeviceLocationIndex.recordContainerEntity(level, entity, session.containerSlot(), session.sourceId());
+        if (session.location().sourceType() == ClientMediaSyncPayload.SOURCE_CONTAINER_ENTITY
+                && level.getEntity(session.location().sourceEntityId()) instanceof Entity entity) {
+            MP4DeviceLocationIndex.recordContainerEntity(level, entity, session.location().containerSlot(), session.sourceId());
             return new SourcePosition(entity.getId(), entity.getX(), entity.getY() + 0.5D, entity.getZ());
         }
-        ServerPlayer player = session.ownerId() != null ? level.getServer().getPlayerList().getPlayer(session.ownerId()) : null;
+        ServerPlayer player = session.location().ownerId() != null ? level.getServer().getPlayerList().getPlayer(session.location().ownerId()) : null;
         if (player != null) {
             return new SourcePosition(player.getId(), player.getX(), player.getY() + 1.2D, player.getZ());
         }
-        return new SourcePosition(session.sourceEntityId(), session.sourcePos().getX() + 0.5D, session.sourcePos().getY() + 0.5D,
-                session.sourcePos().getZ() + 0.5D);
+        return new SourcePosition(session.location().sourceEntityId(), session.location().sourcePos().getX() + 0.5D, session.location().sourcePos().getY() + 0.5D,
+                session.location().sourcePos().getZ() + 0.5D);
     }
 
-    static void markContainerChanged(ServerLevel level, MP4PlaybackSyncManager.Session session) {
+    static void markContainerChanged(ServerLevel level, MP4PlaybackSession session) {
         if (level == null) {
             return;
         }
-        if (session.sourceType() == ClientMediaSyncPayload.SOURCE_BLOCK
-                && level.getBlockEntity(session.sourcePos()) instanceof Container container) {
+        if (session.location().sourceType() == ClientMediaSyncPayload.SOURCE_BLOCK
+                && level.getBlockEntity(session.location().sourcePos()) instanceof Container container) {
             container.setChanged();
             return;
         }
-        if (session.sourceType() == ClientMediaSyncPayload.SOURCE_CONTAINER_ENTITY
-                && level.getEntity(session.sourceEntityId()) instanceof Container container) {
+        if (session.location().sourceType() == ClientMediaSyncPayload.SOURCE_CONTAINER_ENTITY
+                && level.getEntity(session.location().sourceEntityId()) instanceof Container container) {
             container.setChanged();
         }
     }
@@ -234,16 +238,16 @@ final class MP4PlaybackSourceDiscovery {
     record SourcePosition(int entityId, double x, double y, double z) {
     }
 
-    static boolean sameSource(MP4PlaybackSyncManager.Session left, MP4PlaybackSyncManager.Session right) {
+    static boolean sameSource(MP4PlaybackSession left, MP4PlaybackSession right) {
         return MP4PlaybackSourceObservationPolicy.samePhysicalSource(identity(left), identity(right));
     }
 
     private static MP4PlaybackSourceObservationPolicy.Action observationAction(
-            MP4PlaybackSyncManager.Session existing, int sourceType,
+            MP4PlaybackSession existing, int sourceType,
             int sourceEntityId, BlockPos sourcePos, int containerSlot) {
         MP4PlaybackSourceObservationPolicy.Observation current = existing == null ? null
-                : new MP4PlaybackSourceObservationPolicy.Observation(existing.sourceType(), existing.sourceEntityId(),
-                        existing.sourcePos(), existing.containerSlot());
+                : new MP4PlaybackSourceObservationPolicy.Observation(existing.location().sourceType(), existing.location().sourceEntityId(),
+                        existing.location().sourcePos(), existing.location().containerSlot());
         MP4PlaybackSourceObservationPolicy.Observation observed =
                 new MP4PlaybackSourceObservationPolicy.Observation(sourceType, sourceEntityId, sourcePos,
                         containerSlot);
@@ -251,10 +255,10 @@ final class MP4PlaybackSourceDiscovery {
     }
 
     private static MP4PlaybackSourceObservationPolicy.PhysicalIdentity identity(
-            MP4PlaybackSyncManager.Session session) {
+            MP4PlaybackSession session) {
         return session == null ? null : new MP4PlaybackSourceObservationPolicy.PhysicalIdentity(
-                session.levelKey(), session.ownerId(), session.sourceType(), session.sourceEntityId(),
-                session.sourcePos(), session.containerSlot());
+                session.location().levelKey(), session.location().ownerId(), session.location().sourceType(), session.location().sourceEntityId(),
+                session.location().sourcePos(), session.location().containerSlot());
     }
 
     private void scanItemEntity(ServerLevel level, ItemEntity itemEntity) {
@@ -263,13 +267,13 @@ final class MP4PlaybackSourceDiscovery {
         if (!(stack.getItem() instanceof MP4Item) || !deviceState(level, stack, deviceId).playing()) {
             return;
         }
-        MP4PlaybackSyncManager.Session existing = sessions.get(deviceId);
+        MP4PlaybackSession existing = sessions.get(deviceId);
         MP4PlaybackSourceObservationPolicy.Action action = observationAction(existing,
                 ClientMediaSyncPayload.SOURCE_ITEM,
                 itemEntity.getId(), itemEntity.blockPosition(), -1);
         long gameTime = MonotonicMediaClock.nowTick();
         if (action == MP4PlaybackSourceObservationPolicy.Action.MIGRATE) {
-            MP4PlaybackSyncManager.Session migrated = existing.asItemSource(level, itemEntity.getId(),
+            MP4PlaybackSession migrated = existing.asItemSource(level, itemEntity.getId(),
                     itemEntity.blockPosition(), gameTime);
             MP4DeviceLocationIndex.recordItemEntity(level, itemEntity, deviceId);
             publishReplacement(level, deviceId, existing, migrated, gameTime);
@@ -297,14 +301,14 @@ final class MP4PlaybackSourceDiscovery {
         if (deviceId == null) {
             return;
         }
-        MP4PlaybackSyncManager.Session existing = sessions.get(deviceId);
+        MP4PlaybackSession existing = sessions.get(deviceId);
         long gameTime = MonotonicMediaClock.nowTick();
         MP4DeviceLocationIndex.recordPlayer(level, player, deviceId);
         MP4PlaybackSourceObservationPolicy.Action action = observationAction(existing,
                 ClientMediaSyncPayload.SOURCE_PLAYER,
                 player.getId(), player.blockPosition(), -1);
         if (action == MP4PlaybackSourceObservationPolicy.Action.MIGRATE) {
-            MP4PlaybackSyncManager.Session migrated = existing.asPlayerSource(player, gameTime);
+            MP4PlaybackSession migrated = existing.asPlayerSource(player, gameTime);
             publishReplacement(level, deviceId, existing, migrated, gameTime);
         } else if (action == MP4PlaybackSourceObservationPolicy.Action.START) {
             starter.start(level, stack, player.getUUID(), deviceId, ClientMediaSyncPayload.SOURCE_PLAYER,
@@ -315,9 +319,9 @@ final class MP4PlaybackSourceDiscovery {
     private boolean hasSessionForItemEntity(ItemEntity itemEntity) {
         int entityId = itemEntity.getId();
         UUID deviceId = MP4Item.readDeviceId(itemEntity.getItem());
-        for (MP4PlaybackSyncManager.Session session : sessions.values()) {
-            if (session.sourceType() == ClientMediaSyncPayload.SOURCE_ITEM
-                    && (session.sourceEntityId() == entityId || session.sourceId().equals(deviceId))) {
+        for (MP4PlaybackSession session : sessions.values()) {
+            if (session.location().sourceType() == ClientMediaSyncPayload.SOURCE_ITEM
+                    && (session.location().sourceEntityId() == entityId || session.sourceId().equals(deviceId))) {
                 return true;
             }
         }
@@ -347,7 +351,7 @@ final class MP4PlaybackSourceDiscovery {
         }
         Container container = slot.container;
         long gameTime = MonotonicMediaClock.nowTick();
-        MP4PlaybackSyncManager.Session existing = sessions.get(deviceId);
+        MP4PlaybackSession existing = sessions.get(deviceId);
         if (container instanceof BlockEntity blockEntity) {
             BlockPos pos = blockEntity.getBlockPos();
             MP4DeviceLocationIndex.recordBlockContainer(level, pos, slot.index, deviceId);
@@ -355,7 +359,7 @@ final class MP4PlaybackSourceDiscovery {
                     ClientMediaSyncPayload.SOURCE_BLOCK,
                     -1, pos, slot.index);
             if (action == MP4PlaybackSourceObservationPolicy.Action.MIGRATE) {
-                MP4PlaybackSyncManager.Session migrated = existing.asBlockSource(level, pos.immutable(), slot.index,
+                MP4PlaybackSession migrated = existing.asBlockSource(level, pos.immutable(), slot.index,
                         gameTime);
                 publishReplacement(level, deviceId, existing, migrated, gameTime);
             } else if (action == MP4PlaybackSourceObservationPolicy.Action.START) {
@@ -371,7 +375,7 @@ final class MP4PlaybackSourceDiscovery {
                     ClientMediaSyncPayload.SOURCE_CONTAINER_ENTITY,
                     entity.getId(), entity.blockPosition(), slot.index);
             if (action == MP4PlaybackSourceObservationPolicy.Action.MIGRATE) {
-                MP4PlaybackSyncManager.Session migrated = existing.asContainerEntitySource(level, entity, slot.index,
+                MP4PlaybackSession migrated = existing.asContainerEntitySource(level, entity, slot.index,
                         gameTime);
                 publishReplacement(level, deviceId, existing, migrated, gameTime);
             } else if (action == MP4PlaybackSourceObservationPolicy.Action.START) {
@@ -386,8 +390,8 @@ final class MP4PlaybackSourceDiscovery {
         }
     }
 
-    private MP4PlaybackSyncManager.Session relocateToOpenMenu(ServerLevel level, ServerPlayer player,
-            MP4PlaybackSyncManager.Session session, long gameTime) {
+    private MP4PlaybackSession relocateToOpenMenu(ServerLevel level, ServerPlayer player,
+            MP4PlaybackSession session, long gameTime) {
         if (player.containerMenu == null) {
             return null;
         }
@@ -416,8 +420,8 @@ final class MP4PlaybackSourceDiscovery {
         return null;
     }
 
-    private void publishReplacement(ServerLevel level, UUID deviceId, MP4PlaybackSyncManager.Session existing,
-            MP4PlaybackSyncManager.Session migrated, long gameTime) {
+    private void publishReplacement(ServerLevel level, UUID deviceId, MP4PlaybackSession existing,
+            MP4PlaybackSession migrated, long gameTime) {
         if (sessions.replace(deviceId, existing, migrated)) {
             publisher.publish(level, migrated, gameTime);
         }
@@ -448,6 +452,6 @@ final class MP4PlaybackSourceDiscovery {
 
     @FunctionalInterface
     interface MigratedSessionPublisher {
-        void publish(ServerLevel level, MP4PlaybackSyncManager.Session session, long gameTime);
+        void publish(ServerLevel level, MP4PlaybackSession session, long gameTime);
     }
 }

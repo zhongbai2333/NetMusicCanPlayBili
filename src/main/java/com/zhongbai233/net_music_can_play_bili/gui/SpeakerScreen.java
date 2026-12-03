@@ -88,8 +88,9 @@ public class SpeakerScreen extends BlackGoldScreen {
 
     private void refresh() {
         mono.setMessage(text(channelIndex == SpeakerBlockEntity.CH_FULL_MIX ? "mono_on" : "mono"));
-        fusion.active = channelIndex >= 0;
-        fusion.setMessage(text(autoMixJoc ? "fusion_on" : "fusion_off"));
+        boolean subwoofer = channelIndex == SpeakerBlockEntity.CH_LFE;
+        fusion.active = channelIndex >= 0 && !subwoofer;
+        fusion.setMessage(text(subwoofer ? "bass_only" : autoMixJoc ? "fusion_on" : "fusion_off"));
         test.active = channelIndex != SpeakerBlockEntity.CH_NONE && volume > 0;
     }
 

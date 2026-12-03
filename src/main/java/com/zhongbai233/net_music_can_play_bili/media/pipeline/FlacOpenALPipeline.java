@@ -1,5 +1,6 @@
 package com.zhongbai233.net_music_can_play_bili.media.pipeline;
 
+import com.zhongbai233.net_music_can_play_bili.media.audio.AudioStartAlignment;
 import com.github.tartaricacid.netmusic.soundlibs.org.jflac.sound.spi.Flac2PcmAudioInputStream;
 import com.zhongbai233.net_music_can_play_bili.client.audio.ClientAudioOutputRegistry;
 import com.zhongbai233.net_music_can_play_bili.bili.StereoOpenALHandler;
@@ -22,7 +23,7 @@ public final class FlacOpenALPipeline extends AbstractAudioPipeline {
     private final AtomicBoolean ownerClosed;
     private final AtomicBoolean cleaned = new AtomicBoolean(false);
     private final StereoOpenALHandler stereo;
-    private final float startOffsetSeconds;
+    private final AudioStartAlignment start;
     private long compressedBytes;
 
     public FlacOpenALPipeline(byte[] dfLa, AtomicBoolean ownerClosed) throws IOException {
@@ -53,11 +54,17 @@ public final class FlacOpenALPipeline extends AbstractAudioPipeline {
     public FlacOpenALPipeline(byte[] dfLa, AtomicBoolean ownerClosed, BlockPos sourcePos, float startOffsetSeconds,
             float timelineStartOffsetSeconds, String sessionId, UUID ownerId)
             throws IOException {
+        this(dfLa, ownerClosed, sourcePos, new AudioStartAlignment(0, startOffsetSeconds),
+                timelineStartOffsetSeconds, sessionId, ownerId);
+    }
+
+    FlacOpenALPipeline(byte[] dfLa, AtomicBoolean ownerClosed, BlockPos sourcePos, AudioStartAlignment start,
+            float timelineStartOffsetSeconds, String sessionId, UUID ownerId) throws IOException {
         super("fMP4", "flac", null, true);
         this.format = FlacStreamSupport.audioFormat(dfLa);
         this.ownerClosed = ownerClosed;
         this.stereo = new StereoOpenALHandler();
-        this.startOffsetSeconds = Math.max(0f, startOffsetSeconds);
+        this.start = start;
         this.stereo.setSampleRate((int) format.getSampleRate());
         ClientAudioOutputRegistry.registerStereo(stereo, sourcePos, timelineStartOffsetSeconds, sessionId, ownerId);
         FlacStreamSupport.writeNativeHeader(compressedPipe, dfLa);
@@ -107,7 +114,7 @@ public final class FlacOpenALPipeline extends AbstractAudioPipeline {
 
     public AudioInputStream openTappedStream() {
         AudioInputStream decoded = new Flac2PcmAudioInputStream(compressedPipe, format, AudioSystem.NOT_SPECIFIED);
-        return new OpenALTappedAudioInputStream(decoded, stereo, this::close, startOffsetSeconds);
+        return new OpenALTappedAudioInputStream(start.alignDecoded(decoded), stereo, this::close);
     }
 
 }

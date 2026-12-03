@@ -1,5 +1,7 @@
 package com.zhongbai233.net_music_can_play_bili.blockentity;
 
+import com.zhongbai233.net_music_can_play_bili.block.ModernTurntableBlock;
+import com.zhongbai233.net_music_can_play_bili.block.LiveStreamerBlock;
 import com.zhongbai233.net_music_can_play_bili.init.ModBlockEntities;
 import com.zhongbai233.net_music_can_play_bili.link.AudioLinkIndex;
 import com.zhongbai233.net_music_can_play_bili.link.AudioPlaybackIndexSavedData;
@@ -19,7 +21,7 @@ import javax.annotation.Nullable;
 /**
  * 视频投影仪方块实体
  */
-public class VideoProjectorBlockEntity extends SyncedBlockEntity implements ProjectorPlacement {
+public class VideoProjectorBlockEntity extends SyncedBlockEntity implements ProjectorPlacement, ProjectorSourceBinding {
     private static final String LINK_KEY = "LinkedTarget";
     private static final String PROJ_YAW = "ProjYaw";
     private static final String PROJ_PITCH = "ProjPitch";
@@ -51,11 +53,18 @@ public class VideoProjectorBlockEntity extends SyncedBlockEntity implements Proj
 
     public void linkTo(BlockPos turntablePos) {
         this.linkedTurntablePos = turntablePos.immutable();
+        scheduleSourceCheck(this);
         syncServerLink();
         refreshClientLinkRegistration();
         markDirtyAndSync();
     }
 
+    @Override
+    public boolean acceptsSource(BlockState state) {
+        return state.getBlock() instanceof ModernTurntableBlock || state.getBlock() instanceof LiveStreamerBlock;
+    }
+
+    @Override
     public void unlink() {
         if (level != null && level.isClientSide()) {
             com.zhongbai233.net_music_can_play_bili.link.ClientLinkRegistry.unlink(worldPosition);
@@ -92,6 +101,8 @@ public class VideoProjectorBlockEntity extends SyncedBlockEntity implements Proj
     @Override
     public void onLoad() {
         super.onLoad();
+        scheduleSourceCheck(this);
+        refreshClientLinkRegistration();
         syncServerLink();
     }
 
@@ -266,6 +277,7 @@ public class VideoProjectorBlockEntity extends SyncedBlockEntity implements Proj
         this.projectionBrightness = VideoSurfaceBrightness.normalize(
                 input.getFloatOr(PROJ_BRIGHTNESS, VideoSurfaceBrightness.DEFAULT));
         this.preferredQuality = input.getIntOr(PREFERRED_QUALITY, DEFAULT_PREFERRED_QUALITY);
+        scheduleSourceCheck(this);
         refreshClientLinkRegistration();
         syncServerLink();
         if (level != null && level.isClientSide()

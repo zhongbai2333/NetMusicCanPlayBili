@@ -1,5 +1,7 @@
 package com.zhongbai233.net_music_can_play_bili.media.sync;
 
+import com.zhongbai233.net_music_can_play_bili.media.direct.DirectMediaLink;
+
 import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URL;
@@ -45,7 +47,7 @@ public final class PlaybackSync {
         String clean = strip(value);
         long elapsed = Math.max(0L, elapsedMillis);
         long total = Math.max(0L, totalMillis);
-        String sync = clean + "#" + SESSION_KEY + sessionId.value() + "&" + ELAPSED_MS_KEY + elapsed;
+        String sync = clean + (clean.indexOf('#') < 0 ? "#" : "&") + SESSION_KEY + sessionId.value() + "&" + ELAPSED_MS_KEY + elapsed;
         return total > 0L ? sync + "&" + TOTAL_MS_KEY + total : sync;
     }
 
@@ -234,6 +236,10 @@ public final class PlaybackSync {
             return value;
         }
         String fragment = value.substring(hash + 1);
+        if (DirectMediaLink.kind(value) != null) {
+            int separator = value.indexOf('&', hash + 1);
+            return separator < 0 ? value : value.substring(0, separator);
+        }
         return fragment.contains(SESSION_KEY) || fragment.contains(SOURCE_KEY)
                 || fragment.contains(ELAPSED_MS_KEY) || fragment.contains(TOTAL_MS_KEY)
                 || fragment.contains(MINECART_ENTITY_KEY) || fragment.contains(MINECART_UUID_KEY)

@@ -477,9 +477,7 @@ public class StereoOpenALHandler implements com.zhongbai233.net_music_can_play_b
             if (mixed == null) {
                 continue;
             }
-            if (channel != SpeakerBlockEntity.CH_FULL_MIX && relay.isAutoMixJoc()
-                    && !(channel == SpeakerBlockEntity.CH_LFE && bedBalance.manages(relay))
-                    && !SpeakerChannelMixer.synthesizesBass(channel, block.length)) {
+            if (channel != SpeakerBlockEntity.CH_FULL_MIX && channel != SpeakerBlockEntity.CH_LFE && relay.isAutoMixJoc()) {
                 for (int sourceChannel = 0; sourceChannel < block.length; sourceChannel++) {
                     if (!SpeakerChannelMixer.isSourceClaimed(sourceChannel, block.length, outputs)) {
                         SpeakerChannelMixer.mixInto(mixed, block[sourceChannel], stereoMixGain(block.length));

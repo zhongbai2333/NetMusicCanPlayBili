@@ -36,7 +36,7 @@ class SpeakerBedBalanceTest {
         var speakers = List.of(left, duplicate, right, bass, mono);
         speakers.forEach(r -> r.setAutoMixJoc(true));
         assertEquals(List.of(left, duplicate, right), DolbyAudioHandler.autoMixTargets(2, speakers));
-        bass.setAutoMixJoc(false);
+        assertEquals(List.of(left, duplicate, right), DolbyAudioHandler.autoMixTargets(8, speakers));
         var targets = DolbyAudioHandler.autoMixTargets(6, speakers);
         assertEquals(List.of(left, duplicate, right), targets);
         var bedPos = DolbySpatialLayout.computeBedPositions(6, 4);

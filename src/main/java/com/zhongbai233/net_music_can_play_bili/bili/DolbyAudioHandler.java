@@ -1,5 +1,6 @@
 package com.zhongbai233.net_music_can_play_bili.bili;
 
+import com.zhongbai233.net_music_can_play_bili.media.audio.AudioStartAlignment;
 import com.zhongbai233.net_music_can_play_bili.media.audio.ReflectionPerformanceMonitor;
 import com.zhongbai233.net_music_can_play_bili.client.audio.SpeakerRayDebug;
 import com.zhongbai233.net_music_can_play_bili.blockentity.SpeakerBlockEntity;
@@ -67,6 +68,8 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
     private volatile long catchUpSample = -1;
     /** 解码线程为完整访问单元累加的采样编号。 */
     private long decodedSamples;
+    private final long firstAudibleSample;
+    private long silenceQueuedSamples;
 
     private volatile OpenALSpatialAudio spatialAudio;
     private volatile boolean initialized;
@@ -103,6 +106,13 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
     private boolean didJocAudioFailDiag;
 
     public DolbyAudioHandler() {
+        this(AudioStartAlignment.NONE);
+    }
+
+    public DolbyAudioHandler(AudioStartAlignment start) {
+        // 床声道、对象及实体音响共用 48 kHz / 256 采样的 OpenAL 输出块。
+        firstAudibleSample = Math.round(start.silenceSeconds() * 48000 / 256) * 256;
+        decodedSamples = firstAudibleSample - Math.round(start.trimSeconds() * 48000 / 256) * 256;
         // 预加载 FFmpeg native 库（~1s），在 mdat 数据到达前完成，
         // 避免 worker 线程被初始化阻塞导致 rawQueue 溢出丢帧
         Eac3NativeDecoder.preload();
@@ -465,8 +475,7 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
                 try {
                     ProcessedFrame pf = decodeOneFrame(decoder, raw);
                     if (pf != null) {
-                        processedQueue.put(pf);
-                        processedQueueHighWater = Math.max(processedQueueHighWater, processedQueue.size());
+                        queueAlignedFrame(pf);
                     }
                 } catch (Exception e) {
                     decodeFailed = true;
@@ -487,6 +496,44 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
         }
         decoder.close();
         LOGGER.debug("DolbyDecodeWorker 退出 (解码 {} 帧, nullPcm={})", frameCount, nullPcmCount);
+    }
+
+    private void queueAlignedFrame(ProcessedFrame frame) throws InterruptedException {
+        // 跳过追赶时钟已经播放的整块静音，长留白也无需逐块补算。
+        if (catchUpSample > silenceQueuedSamples && silenceQueuedSamples < firstAudibleSample) {
+            silenceQueuedSamples = Math.min(firstAudibleSample, catchUpSample / 256 * 256);
+        }
+        while (silenceQueuedSamples < firstAudibleSample && !closed && !outputCancelled) {
+            int count = (int) Math.min(1536, firstAudibleSample - silenceQueuedSamples);
+            if (silenceQueuedSamples + count > catchUpSample) {
+                enqueueProcessed(new ProcessedFrame(new float[frame.channels][count], null, null,
+                        frame.channels, frame.objCount, silenceQueuedSamples));
+            }
+            silenceQueuedSamples += count;
+        }
+        if (closed || outputCancelled) return;
+        long trim = firstAudibleSample - frame.startSample;
+        if (trim >= frame.pcmCh[0].length) return;
+        if (trim > 0) {
+            frame = new ProcessedFrame(trimChannels(frame.pcmCh, (int) trim),
+                    trimChannels(frame.objPcmCh, (int) trim), frame.oamd, frame.channels, frame.objCount,
+                    firstAudibleSample);
+        }
+        enqueueProcessed(frame);
+    }
+
+    private void enqueueProcessed(ProcessedFrame frame) throws InterruptedException {
+        processedQueue.put(frame);
+        processedQueueHighWater = Math.max(processedQueueHighWater, processedQueue.size());
+    }
+
+    private static float[][] trimChannels(float[][] channels, int skip) {
+        if (channels == null) return null;
+        float[][] result = new float[channels.length][];
+        for (int i = 0; i < result.length; i++) {
+            if (channels[i] != null) result[i] = java.util.Arrays.copyOfRange(channels[i], skip, channels[i].length);
+        }
+        return result;
     }
 
     private ProcessedFrame decodeOneFrame(Eac3NativeDecoder decoder, byte[] raw) {
@@ -535,7 +582,7 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
             }
         }
         // FFmpeg 与 JOC 元数据仍按顺序解码，跳过的输出无需再重建各个对象的 PCM。
-        if (startSample + samples <= catchUpSample) return null;
+        if (catchUpSample >= 0 && startSample + samples <= catchUpSample) return null;
         int rawObjCount = 0;
         if (ENABLE_JOC_OBJECTS && jocResult != null) {
             int audioObjects = Math.max(0, jocResult.config.objectCount);
@@ -673,8 +720,6 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
         }
         var outputs = List.copyOf(relays);
         var targets = autoMixTargets(pf.pcmCh.length, outputs);
-        if (bedBalance.hasCrossover())
-            targets.removeIf(relay -> relay.getChannelIndex() == SpeakerBlockEntity.CH_LFE && bedBalance.manages(relay));
         float[][] mixes = new float[outputs.size()][];
         float[][] targetPcm = new float[targets.size()][];
         int target = 0;
@@ -697,7 +742,7 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
         List<SpeakerAudioRelay> targets = new ArrayList<>();
         for (var relay : outputs) {
             int ch = relay.getChannelIndex();
-            if (relay.isAutoMixJoc() && !SpeakerChannelMixer.synthesizesBass(ch, channelCount)
+            if (relay.isAutoMixJoc() && ch != SpeakerBlockEntity.CH_LFE
                     && SpeakerChannelMixer.primarySourceChannel(ch, channelCount) >= 0) targets.add(relay);
         }
         return targets;
@@ -711,7 +756,7 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
             if (SpeakerChannelMixer.isSourceClaimed(ch, beds.length, outputs)) continue;
             int target = DolbySpatialLayout.nearestRelayIndex(bedPositions[ch], relayPositions, targets);
             if (target >= 0) SpeakerChannelMixer.mixInto(targetPcm[target], beds[ch],
-                    bedMixGain(ch, targets.get(target).getChannelIndex(), targets.size()));
+                    bedMixGain(ch, targets.size()));
         }
         if (objects == null || targets.isEmpty()) return;
         for (int i = 0; i < objects.length; i++) {
@@ -721,12 +766,9 @@ public class DolbyAudioHandler implements com.zhongbai233.net_music_can_play_bil
         }
     }
 
-    private static float bedMixGain(int sourceChannel, int targetChannel, int targetCount) {
-        if (sourceChannel == 3) {
+    private static float bedMixGain(int sourceChannel, int targetCount) {
+        if (sourceChannel == SpeakerBlockEntity.CH_LFE) {
             return 0.45f / Math.max(1, targetCount); // LFE 低频无方向性，降低融合量防止轰头
-        }
-        if (targetChannel == 3) {
-            return 0.35f; // 避免把全频内容过量塞进 LFE 音响
         }
         return 0.65f;
     }

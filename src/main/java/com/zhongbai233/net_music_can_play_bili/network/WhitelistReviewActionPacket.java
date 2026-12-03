@@ -21,7 +21,6 @@ import java.util.concurrent.atomic.AtomicLong;
 public record WhitelistReviewActionPacket(Action action, String idOrLink, long targetMillis, String text,
         String expectedAddedAt, int entryOffset, int removalOffset, long requestId)
         implements CustomPacketPayload {
-    private static final int MAX_VALUE_LENGTH = 512;
     private static final int MAX_TEXT_LENGTH = 256;
     private static final int MAX_VERSION_LENGTH = 128;
     private static final int MAX_COMPLETED_MUTATIONS = 2_048;
@@ -37,7 +36,7 @@ public record WhitelistReviewActionPacket(Action action, String idOrLink, long t
         @Override
         public WhitelistReviewActionPacket decode(RegistryFriendlyByteBuf buffer) {
             Action action = Action.byId(buffer.readVarInt());
-            String idOrLink = buffer.readUtf(MAX_VALUE_LENGTH);
+            String idOrLink = WhitelistReviewPacket.resourceField(buffer.readUtf(WhitelistReviewPacket.MAX_RESOURCE_LENGTH));
             long targetMillis = buffer.readVarLong();
             String text = buffer.readUtf(MAX_TEXT_LENGTH);
             String expectedAddedAt = buffer.readUtf(MAX_VERSION_LENGTH);
@@ -48,7 +47,7 @@ public record WhitelistReviewActionPacket(Action action, String idOrLink, long t
         @Override
         public void encode(RegistryFriendlyByteBuf buffer, WhitelistReviewActionPacket packet) {
             buffer.writeVarInt(packet.action().ordinal());
-            buffer.writeUtf(bounded(packet.idOrLink(), MAX_VALUE_LENGTH, false), MAX_VALUE_LENGTH);
+            buffer.writeUtf(WhitelistReviewPacket.resourceField(packet.idOrLink()), WhitelistReviewPacket.MAX_RESOURCE_LENGTH);
             buffer.writeVarLong(Math.max(0L, packet.targetMillis()));
             buffer.writeUtf(bounded(packet.text(), MAX_TEXT_LENGTH, true), MAX_TEXT_LENGTH);
             buffer.writeUtf(bounded(packet.expectedAddedAt(), MAX_VERSION_LENGTH, false), MAX_VERSION_LENGTH);

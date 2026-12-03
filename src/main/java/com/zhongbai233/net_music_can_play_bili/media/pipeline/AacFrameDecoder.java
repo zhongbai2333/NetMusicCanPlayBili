@@ -1,5 +1,6 @@
 package com.zhongbai233.net_music_can_play_bili.media.pipeline;
 
+import com.zhongbai233.net_music_can_play_bili.media.audio.AudioStartAlignment;
 import com.github.tartaricacid.netmusic.soundlibs.net.sourceforge.jaad.SampleBuffer;
 import com.github.tartaricacid.netmusic.soundlibs.net.sourceforge.jaad.aac.Decoder;
 import com.mojang.logging.LogUtils;
@@ -21,10 +22,14 @@ final class AacFrameDecoder {
     private final BooleanSupplier shouldStop;
     private int[] pendingSampleSizes;
     private long decodedFrames;
+    private long silenceFrames;
+    private long trimFrames;
 
-    AacFrameDecoder(byte[] asc, BooleanSupplier shouldStop) {
+    AacFrameDecoder(byte[] asc, BooleanSupplier shouldStop, AudioStartAlignment start) {
         this.decoder = Decoder.create(asc);
         this.format = decoder.getAudioFormat();
+        this.silenceFrames = start.silenceFrames(format.getSampleRate());
+        this.trimFrames = start.trimFrames(format.getSampleRate());
         this.sampleBuffer = new SampleBuffer(format);
         this.sampleBuffer.setBigEndian(format.isBigEndian());
         this.shouldStop = shouldStop != null ? shouldStop : () -> false;
@@ -107,7 +112,7 @@ final class AacFrameDecoder {
             if (pcm == null || pcm.length == 0) {
                 return false;
             }
-            sink.accept(pcm, format);
+            writePcm(pcm, sink);
             return true;
         } catch (IOException e) {
             throw e;
@@ -118,16 +123,28 @@ final class AacFrameDecoder {
     }
 
     private void emitSilenceFrame(PcmSink sink) throws IOException {
+        writePcm(new byte[AAC_FRAME_SAMPLES * format.getFrameSize()], sink);
+    }
+
+    private void writePcm(byte[] pcm, PcmSink sink) throws IOException {
         int frameSize = format.getFrameSize();
-        if (frameSize <= 0) {
-            int bytesPerSample = Math.max(1, (format.getSampleSizeInBits() + 7) / 8);
-            frameSize = bytesPerSample * Math.max(1, format.getChannels());
+        if (silenceFrames > 0) {
+            byte[] zeros = new byte[AAC_FRAME_SAMPLES * frameSize];
+            while (silenceFrames > 0) {
+                if (shouldStop.getAsBoolean()) return;
+                int frames = (int) Math.min(silenceFrames, AAC_FRAME_SAMPLES);
+                sink.accept(zeros, 0, frames * frameSize);
+                silenceFrames -= frames;
+            }
         }
-        sink.accept(new byte[Math.max(1, AAC_FRAME_SAMPLES * frameSize)], format);
+        int skip = (int) Math.min(trimFrames, pcm.length / frameSize);
+        trimFrames -= skip;
+        int offset = skip * frameSize;
+        if (offset < pcm.length) sink.accept(pcm, offset, pcm.length - offset);
     }
 
     @FunctionalInterface
     interface PcmSink {
-        void accept(byte[] pcm, AudioFormat format) throws IOException;
+        void accept(byte[] pcm, int offset, int length) throws IOException;
     }
 }

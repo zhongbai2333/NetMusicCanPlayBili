@@ -73,13 +73,22 @@ final class MP4PlaybackProgressPersistence {
         flush(level, deviceId);
     }
 
-    void recordPlaying(ServerLevel level, MP4PlaybackSyncManager.Session session, long nowNanos) {
+    /** 换曲时先提交设备快照和断点，调用方随后才通知客户端或启动解析。 */
+    void selectQueueEntry(ServerLevel level, UUID deviceId, MP4Item.State previous, List<ItemStack> queue,
+            int queueIndex, int durationSeconds, int volume, boolean playing) {
+        MP4Item.State selected = MP4StateUpdatePolicy.withPlayback(previous, playing, queueIndex, volume, 0);
+        MP4DeviceStateStore.update(level, deviceId, new MP4DeviceStateStore.DeviceEntry(
+                selected, queue, 0L, durationSeconds, Optional.empty()));
+        recordAndFlush(level, deviceId, queueIndex, 0L, durationSeconds, volume, Optional.empty(), playing);
+    }
+
+    void recordPlaying(ServerLevel level, MP4PlaybackSession session, long nowNanos) {
         if (session != null) {
             recordSession(level, session, nowNanos, true);
         }
     }
 
-    void persistStopped(ServerLevel level, ItemStack stack, MP4PlaybackSyncManager.Session session, long nowNanos) {
+    void persistStopped(ServerLevel level, ItemStack stack, MP4PlaybackSession session, long nowNanos) {
         if (session == null) {
             return;
         }
@@ -92,7 +101,7 @@ final class MP4PlaybackProgressPersistence {
             return;
         }
         MP4Item.State state = MP4DeviceStateStore.getOrCreate(level, session.sourceId(), stack).state();
-        int progress = MP4PlaybackProgressPolicy.progressPerMille(elapsedMillis, session.durationSeconds());
+        int progress = MP4PlaybackProgressPolicy.progressPerMille(elapsedMillis, session.track().durationSeconds());
         MP4DeviceStateStore.updateState(level, session.sourceId(), MP4StateUpdatePolicy.withPlayback(
                 state, false, session.queueIndex(), session.volumePerMille(), progress));
         MP4PlaybackSourceDiscovery.markContainerChanged(level, session);
@@ -135,14 +144,14 @@ final class MP4PlaybackProgressPersistence {
         runtimeProgress.clear();
     }
 
-    private long recordSession(ServerLevel level, MP4PlaybackSyncManager.Session session,
+    private long recordSession(ServerLevel level, MP4PlaybackSession session,
             long nowNanos, boolean playing) {
         long elapsedMillis = session.elapsedMillisAtNanos(nowNanos);
-        record(session.sourceId(), session.queueIndex(), elapsedMillis, session.durationSeconds(),
+        record(session.sourceId(), session.queueIndex(), elapsedMillis, session.track().durationSeconds(),
                 session.volumePerMille(), Optional.of(session.playbackSessionId()), playing);
         if (level != null) {
             MP4DeviceStateStore.recordPlayback(level, session.sourceId(), session.queueIndex(), elapsedMillis,
-                    session.durationSeconds(), session.volumePerMille(), Optional.of(session.playbackSessionId()), playing);
+                    session.track().durationSeconds(), session.volumePerMille(), Optional.of(session.playbackSessionId()), playing);
         }
         return elapsedMillis;
     }

@@ -1,7 +1,6 @@
 package com.zhongbai233.net_music_can_play_bili.client;
 
 import com.mojang.logging.LogUtils;
-import com.zhongbai233.net_music_can_play_bili.bili.BiliApiClient;
 import com.zhongbai233.net_music_can_play_bili.bili.BiliVideoStreamResolver;
 import com.zhongbai233.net_music_can_play_bili.bili.BiliVideoStreamResolver.ResolvedVideoStream;
 import com.zhongbai233.net_music_can_play_bili.client.audio.ModernTurntablePlaybackTracker;
@@ -37,7 +36,7 @@ import java.util.concurrent.atomic.AtomicReference;
  *
  * <p>
  * 音频、歌词、音响/OpenAL relay 都由同一个 {@link PlaybackSync} session 驱动；
- * 这里只消费相同的 session/elapsed，把 B站 DASH 视频从同一时间线起播。
+ * 这里只消费相同的 session/elapsed，让 B 站视频和直链 MP4 从同一时间线起播。
  * </p>
  */
 public final class ModernTurntableVideoClient {
@@ -227,9 +226,7 @@ public final class ModernTurntableVideoClient {
             return;
         }
         String cleanRawUrl = PlaybackSync.strip(rawUrl);
-        BiliApiClient.VideoSelection selection = BiliVideoStreamResolver.selectionOrNull(cleanRawUrl);
-        if (selection == null) {
-            LOGGER.debug("现代唱片机视频同步跳过: 无法识别 B站视频 URL: rawUrl={}", cleanRawUrl);
+        if (!BiliVideoStreamResolver.hasVideo(cleanRawUrl)) {
             return;
         }
         String sessionId = playbackSessionId.value();
@@ -406,9 +403,9 @@ public final class ModernTurntableVideoClient {
         VideoBillboardPreview.beginPendingLoading(sessionId, consumerPositions);
         logDecision(sessionId, "schedule-resolve", turntablePos, elapsedMillis, qualityCeiling,
                 projectorPositions.size(), requestGeneration.value(),
-                "async B站 video stream resolve with quality ceiling");
+                "async video stream resolve with quality ceiling");
         CancellableTaskFuture<Void> resolveTask = CancellableTaskFuture.submit(VIDEO_RESOLVE_EXECUTOR, () -> {
-            startResolved(cleanRawUrl, selection, turntablePos, consumerPositions, qualityCeiling,
+            startResolved(cleanRawUrl, turntablePos, consumerPositions, qualityCeiling,
                 sync, requestNanoTime, requestGeneration);
             return null;
         });
@@ -582,7 +579,7 @@ public final class ModernTurntableVideoClient {
         return activeQualityCeiling != null && activeQualityCeiling == requestedQualityCeiling;
     }
 
-    private static void startResolved(String cleanRawUrl, BiliApiClient.VideoSelection selection, BlockPos turntablePos,
+    private static void startResolved(String cleanRawUrl, BlockPos turntablePos,
             List<BlockPos> projectorPositions,
             int qualityCeiling, PlaybackSync.Metadata sync, long requestNanoTime,
             ResolveGeneration requestGeneration) {
@@ -635,7 +632,7 @@ public final class ModernTurntableVideoClient {
                     dropResolvedResult(sync.sessionId(), requestGeneration, turntablePos, decision);
                 }
             });
-            throw new IllegalStateException("resolve B站 video stream failed", e);
+            throw new IllegalStateException("video stream resolution failed", e);
         }
     }
 

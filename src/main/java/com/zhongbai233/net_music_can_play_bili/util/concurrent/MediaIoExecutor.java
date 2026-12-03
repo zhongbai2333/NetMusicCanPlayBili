@@ -29,6 +29,10 @@ public final class MediaIoExecutor {
     private MediaIoExecutor() {
     }
 
+    public static <T> CancellableTaskFuture<T> cancellable(Supplier<T> task, Runnable close) {
+        return CancellableTaskFuture.submit(EXECUTOR, task, close);
+    }
+
     public static <T> CompletableFuture<T> supply(Supplier<T> task) {
         Objects.requireNonNull(task, "task");
         try {

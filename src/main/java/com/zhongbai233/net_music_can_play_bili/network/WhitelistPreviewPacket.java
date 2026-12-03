@@ -4,6 +4,7 @@ import com.mojang.logging.LogUtils;
 import com.github.tartaricacid.netmusic.api.resolver.MusicPlayResolverManager;
 import com.github.tartaricacid.netmusic.item.ItemMusicCD;
 import com.zhongbai233.net_music_can_play_bili.bili.BiliApiClient;
+import com.zhongbai233.net_music_can_play_bili.media.direct.DirectMediaLink;
 import com.zhongbai233.net_music_can_play_bili.media.sync.PlaybackSync;
 import com.zhongbai233.net_music_can_play_bili.client.sync.ClientMediaSyncPayload;
 import com.zhongbai233.net_music_can_play_bili.util.concurrent.MediaIoExecutor;
@@ -197,7 +198,9 @@ public record WhitelistPreviewPacket(UUID previewId, String title, String rawUrl
         long startMillis = clampMillis(elapsedMillis, durationMillis);
         String sessionId = previewSession(previewId, startMillis);
         String syncedAudioUrl = PlaybackSync.withSync(playUrl, sessionId, startMillis, durationMillis);
-        return new WhitelistPreviewPacket(previewId, title, rawUrl, syncedAudioUrl, "",
+        DirectMediaLink direct = DirectMediaLink.kind(rawUrl);
+        String video = direct != null && direct.hasVideo() ? PlaybackSync.strip(rawUrl) : "";
+        return new WhitelistPreviewPacket(previewId, title, rawUrl, syncedAudioUrl, video,
                 1, 1, 30, 0, Math.max(0, durationSeconds), startMillis, playing, requestId);
     }
 

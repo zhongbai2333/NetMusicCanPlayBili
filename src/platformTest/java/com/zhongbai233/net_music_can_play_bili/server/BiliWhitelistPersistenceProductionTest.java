@@ -5,6 +5,8 @@ import com.zhongbai233.net_music_can_play_bili.testsupport.PlatformBootstrap;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+import net.neoforged.neoforge.server.ServerLifecycleHooks;
 import net.minecraft.world.level.storage.LevelResource;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
@@ -25,6 +27,27 @@ class BiliWhitelistPersistenceProductionTest {
         when(actor.getDisplayName()).thenReturn(Component.literal("=Admin,\"Name\""));
         previousEnabled=Config.enableLinkWhitelist; Config.enableLinkWhitelist=true;
     }
+    @Test void stoppingOneWorldRetiresItsRequestsAndAcceptsTheNextServer() {
+        UUID device = UUID.randomUUID();
+        var pending = DeferredDiscRequests.requests();
+        long oldRequest = pending.begin(device);
+        try (var hooks = mockStatic(ServerLifecycleHooks.class)) {
+            hooks.when(ServerLifecycleHooks::getCurrentServer).thenReturn(server);
+            assertTrue(BiliWhitelistManager.acceptsServer(server));
+            BiliWhitelistManager.onServerStopping(new ServerStoppingEvent(server));
+            assertFalse(BiliWhitelistManager.acceptsServer(server));
+            assertFalse(pending.current(device, oldRequest));
+            var nextServer = mock(MinecraftServer.class);
+            hooks.when(ServerLifecycleHooks::getCurrentServer).thenReturn(nextServer);
+            long nextRequest = pending.begin(device);
+            pending.complete(device, oldRequest);
+            assertTrue(BiliWhitelistManager.acceptsServer(nextServer));
+            assertTrue(pending.current(device, nextRequest));
+        } finally {
+            DeferredDiscRequests.clear();
+        }
+    }
+
     @AfterEach void restore() { Config.enableLinkWhitelist=previousEnabled; }
     Path file() { return world.resolve("net_music_can_play_bili/net_music_can_play_bili_link_whitelist.json"); }
     BiliWhitelistManager.Entry add() throws Exception { return BiliWhitelistManager.add(server,URL,actor).entry(); }

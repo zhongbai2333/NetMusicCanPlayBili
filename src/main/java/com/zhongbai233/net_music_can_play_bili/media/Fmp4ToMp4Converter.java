@@ -661,6 +661,13 @@ public final class Fmp4ToMp4Converter {
         }
     }
 
+    /** 从单个已选音轨的 stsd 载荷提取解码配置，避开与解码器无关的样本表。 */
+    public static ParseResult parseAudioDescription(byte[] description) {
+        ParseResult result = new ParseResult();
+        parseStsd(description, result);
+        return result;
+    }
+
     private static void parseStsd(byte[] d, ParseResult r) {
         if (d.length < 16)
             return;

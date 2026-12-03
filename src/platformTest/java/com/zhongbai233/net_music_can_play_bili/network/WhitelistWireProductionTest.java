@@ -11,6 +11,17 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Real packet codecs and real CSV chunk generation; no network/client file I/O. */
 class WhitelistWireProductionTest {
+    @Test void longSignedDirectLinkSurvivesReviewAndMutationPackets() {
+        String id = "url:https://cdn.example/media?signature=" + "a".repeat(1800) + "%2F%26";
+        var action = new WhitelistReviewActionPacket(WhitelistReviewActionPacket.Action.PREVIEW, id);
+        assertEquals(id, roundTrip(WhitelistReviewActionPacket.STREAM_CODEC, action).idOrLink());
+        var entry = new BiliWhitelistManager.Entry();
+        entry.type = "url";
+        entry.id = id;
+        var page = WhitelistReviewPacket.create(List.of(entry), List.of());
+        assertEquals(id, roundTrip(WhitelistReviewPacket.STREAM_CODEC, page).entries().getFirst().id());
+    }
+
     @Test void reviewActionPreservesMutationVersionOffsetsAndCorrelation(){
         var packet=new WhitelistReviewActionPacket(WhitelistReviewActionPacket.Action.COMMENT,"bili:BV1xx411c7mD",9876,"reason","version",32,64,999);
         assertEquals(packet,roundTrip(WhitelistReviewActionPacket.STREAM_CODEC,packet));

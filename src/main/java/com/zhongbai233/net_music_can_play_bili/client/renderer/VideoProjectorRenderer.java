@@ -78,11 +78,11 @@ public class VideoProjectorRenderer
         }
         state.linkedPos = linkedPos.immutable();
         var level = projector.getLevel();
-        var linkedBlockEntity = level.getBlockEntity(linkedPos);
+        ClientLinkRegistry.link(state.projectorPos, linkedPos);
+        var linkedBlockEntity = level.hasChunkAt(linkedPos) ? level.getBlockEntity(linkedPos) : null;
         // 直播机与唱片机都是合法的视频源；直播会话由 LiveStreamerVideoClient 驱动，
         // 渲染器只负责取帧和可见性。
         if (linkedBlockEntity instanceof com.zhongbai233.net_music_can_play_bili.blockentity.LiveStreamerBlockEntity live) {
-            ClientLinkRegistry.link(projector.getBlockPos(), linkedPos);
             state.visible = live.isPlaying();
             if (state.visible) {
                 // 与唱片机一致：登记为 BER 渲染，避免 VideoPlaybackInstance 的
@@ -99,13 +99,10 @@ public class VideoProjectorRenderer
             return;
         }
         if (!(linkedBlockEntity instanceof ModernTurntableBlockEntity turntable)) {
-            ClientLinkRegistry.unlink(projector.getBlockPos());
             VideoBillboardPreview.stopIfProjector(projector.getBlockPos());
-            projector.unlink();
             syncActivatedState(projector, false);
             return;
         }
-        ClientLinkRegistry.link(projector.getBlockPos(), linkedPos);
         state.visible = turntable.isPlaying();
         if (state.visible) {
             VideoBillboardPreview.attachProjectorToTurntable(linkedPos, projector.getBlockPos());

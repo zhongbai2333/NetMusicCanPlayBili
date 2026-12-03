@@ -2,10 +2,7 @@
 
 中控台是绑定现代化唱片机或直播机的空间媒体场景编排方块。玩家在三栏编辑器中以附近地形为参照，布置共享同一媒体会话的屏幕、字幕和空间音源。
 
-本文描述产品与架构约束；类型和字段示例用于说明模型，不是当前实现的完整字段清单，也不代表全部目标已验收。当前维护入口见[开发说明](development.md)，游戏内验收见[人工检查单](testing/manual-release-checklist.md)。历史材料另见：
-
-- 历史实现记录：[`control-console-implementation-status.md`](archive/control-console-implementation-status.md)
-- 历史测试、Bench 与验收记录：[`control-console-validation.md`](archive/control-console-validation.md)
+本文描述产品与架构约束；类型和字段示例用于说明模型，不是当前实现的完整字段清单，也不代表全部目标已验收。当前维护入口见[开发说明](development.md)，游戏内验收见[人工检查单](testing/manual-release-checklist.md)。
 
 ## 设计边界
 
@@ -91,8 +88,8 @@ ConsoleSourceRef
 
 地形分为 `UNKNOWN / NEAR / MID / FAR`。客户端不得因预览加载新区块。世界读取在客户端主线程按预算完成，后台只消费不可变快照，渲染线程只上传和释放 GPU 资源。
 
-NEAR 保留当前资源包的原版模型、流体、AO 与光照；MID/FAR 分别以 4³/8³ 单元选择确定性的代表材质并只生成外露面，
-不能退回分类线框充当产品远景。世界/模组 tint 和方块实体 renderer 只能在客户端主线程提取为不可变颜色或
+NEAR 保留当前资源包的原版模型、流体、AO 与光照；MID/FAR 分别以 4³/8³ 单元按地图色体素聚合（`TerrainMapColorAggregator`）并只生成外露面，
+不退回分类线框充当产品远景。世界/模组 tint 和方块实体 renderer 只能在客户端主线程提取为不可变颜色或
 `BlockEntityRenderState`，后台 compiler 不得访问活动 `ClientLevel`。透明层保留 quad sort state，在 PIP 相机变化时只更新
 索引顺序，不重复捕获世界或重建顶点。未加载区域始终为 UNKNOWN 线框，任何预览路径都不得强载 chunk。
 
@@ -301,4 +298,4 @@ $$
 5. 服务端始终是配置、权限、revision 和资格权威；
 6. terrain 通过 LOD、缓存和增量更新满足预算；
 7. 编辑器内核由全息眼镜和中控台共同复用；
-8. 上述目标需按当前版本验证；历史记录见 [`control-console-validation.md`](archive/control-console-validation.md)。
+8. 上述目标需按当前版本与[人工检查单](testing/manual-release-checklist.md)验证。

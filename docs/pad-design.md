@@ -46,7 +46,7 @@ Pad 的地图与媒体界面渲染在物品表面，`PadFocusScreen` 接收输�
 
 地图显示、采样和缓存分别由现有客户端地图组件负责，主要入口是 `PadMapClientCache`、`PadMapSampler` 和物品表面 renderer。世界读取、任务换代、磁盘缓存作用域和迟到写入不能混入 GUI 绘制路径。
 
-通用小地图的 region、rolling texture、radar 或道路识别方案只属于[历史设计参考](archive/minimap-mod-architecture.md)，不能据此声称 Pad 已实现这些功能。当前验收关注地图刷新、楼层/室内切换、发布副本、隐藏点位和播放，而非旧阶段编号。
+Pad 不实现通用小地图模组的 region、rolling texture、radar 或道路识别功能。当前验收关注地图刷新、楼层/室内切换、发布副本、隐藏点位和播放。
 
 ## 维护边界
 

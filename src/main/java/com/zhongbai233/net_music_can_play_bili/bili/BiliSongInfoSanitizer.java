@@ -56,11 +56,8 @@ public final class BiliSongInfoSanitizer {
                 return false;
             }
             String lower = host.toLowerCase(Locale.ROOT);
-            return lower.endsWith("bilivideo.com")
-                    || lower.endsWith("hdslb.com")
-                    || lower.endsWith("bilibili.com")
-                    || lower.endsWith("biliapi.net")
-                    || lower.endsWith("biliapi.com");
+            return BiliRequestHeaders.isBiliHost(uri) || lower.equals("biliapi.net")
+                    || lower.endsWith(".biliapi.net") || lower.equals("biliapi.com") || lower.endsWith(".biliapi.com");
         } catch (IllegalArgumentException ignored) {
             String lower = raw.toLowerCase(Locale.ROOT);
             return lower.contains("bilivideo.com")

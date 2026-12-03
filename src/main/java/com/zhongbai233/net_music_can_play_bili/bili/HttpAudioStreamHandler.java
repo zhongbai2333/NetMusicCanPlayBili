@@ -1,6 +1,9 @@
 package com.zhongbai233.net_music_can_play_bili.bili;
 
-import com.zhongbai233.net_music_can_play_bili.media.audio.AudioUtils;
+import com.zhongbai233.net_music_can_play_bili.media.direct.DirectMediaInput;
+import com.zhongbai233.net_music_can_play_bili.media.direct.DirectMediaLink;
+import com.zhongbai233.net_music_can_play_bili.media.direct.DirectMp4;
+import com.zhongbai233.net_music_can_play_bili.media.direct.DirectMediaProbe;
 import com.zhongbai233.net_music_can_play_bili.media.audio.PcmStartupSeekPolicy;
 import com.zhongbai233.net_music_can_play_bili.media.sync.AudioStartupSync;
 import com.zhongbai233.net_music_can_play_bili.media.sync.MediaRequestToken;
@@ -25,6 +28,7 @@ import com.zhongbai233.net_music_can_play_bili.media.pipeline.OpenALTappedAudioI
 import com.zhongbai233.net_music_can_play_bili.media.stream.Fmp4StreamParser;
 import com.zhongbai233.net_music_can_play_bili.media.stream.HttpRangeHeaders;
 import com.zhongbai233.net_music_can_play_bili.media.stream.BlockingAudioPipe;
+import com.zhongbai233.net_music_can_play_bili.media.stream.PlaybackStreamCancelledException;
 import com.zhongbai233.net_music_can_play_bili.media.stream.AudioStreamProperties;
 import com.zhongbai233.net_music_can_play_bili.client.audio.SyncedStreamRecoveryRegistry;
 import com.zhongbai233.net_music_can_play_bili.util.concurrent.LifecycleClose;
@@ -46,11 +50,11 @@ import java.net.URI;
 import java.net.URL;
 import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
-import java.util.Arrays;
 import java.util.Optional;
-import java.util.Set;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -71,8 +75,7 @@ public class HttpAudioStreamHandler implements IAudioStreamHandler {
             .connectTimeout(java.time.Duration.ofSeconds(10))
             .build();
     private static final OneShotRequestRegistry<PlaybackRequest> REQUESTS = new OneShotRequestRegistry<>();
-    private static final Set<ActiveStreamControl> ACTIVE_MODERN_STREAMS = ConcurrentHashMap.newKeySet();
-    private static final Set<RequestControl> ACTIVE_REQUEST_CONTROLS = ConcurrentHashMap.newKeySet();
+    private static final ConcurrentMap<MediaRequestToken, RequestControl> ACTIVE_REQUESTS = new ConcurrentHashMap<>();
     private static final Object REQUEST_LIFECYCLE_LOCK = new Object();
 
     public static void registerSegmentBase(String audioUrl, long initStart, long initEnd, long indexStart,
@@ -96,13 +99,14 @@ public class HttpAudioStreamHandler implements IAudioStreamHandler {
     }
 
     public static void cancelRequest(MediaRequestToken requestToken) {
-        java.util.List<RequestControl> matching;
-        synchronized(REQUEST_LIFECYCLE_LOCK) {
+        if (requestToken == null) return;
+        RequestControl active;
+        synchronized (REQUEST_LIFECYCLE_LOCK) {
             REQUESTS.cancelToken(requestToken);
             BiliPlaybackDiagnostics.cancelRequest(requestToken);
-            matching=ACTIVE_REQUEST_CONTROLS.stream().filter(c->requestToken!=null&&requestToken.equals(c.token)).toList();
+            active = ACTIVE_REQUESTS.get(requestToken);
         }
-        for(RequestControl control:matching) control.cancel();
+        if (active != null) active.cancel();
     }
 
     /** 供其他 handler（如直播）消费自己 URL 上携带的一次性播放请求。 */
@@ -113,18 +117,14 @@ public class HttpAudioStreamHandler implements IAudioStreamHandler {
     }
 
     public static void closeModernStreams() {
-        java.util.List<RequestControl> requests;
-        synchronized(REQUEST_LIFECYCLE_LOCK) {
+        List<RequestControl> requests;
+        synchronized (REQUEST_LIFECYCLE_LOCK) {
             BiliPlaybackDiagnostics.closePendingRequest(REQUESTS::containsToken);
-            requests=java.util.List.copyOf(ACTIVE_REQUEST_CONTROLS);
+            requests = List.copyOf(ACTIVE_REQUESTS.values());
             REQUESTS.clear();
+            Fmp4AudioStreamSeeker.clearSegmentBases();
         }
-        for(RequestControl control:requests) control.cancel();
-        for (ActiveStreamControl control : ACTIVE_MODERN_STREAMS) {
-            control.close();
-        }
-        ACTIVE_MODERN_STREAMS.clear();
-        Fmp4AudioStreamSeeker.clearSegmentBases();
+        for (RequestControl control : requests) control.cancel();
     }
 
     @Override
@@ -133,6 +133,7 @@ public class HttpAudioStreamHandler implements IAudioStreamHandler {
         if (!"http".equalsIgnoreCase(protocol) && !"https".equalsIgnoreCase(protocol)) {
             return false;
         }
+        if (DirectMediaLink.kind(url.toString()) != null) return true;
         if (url.getHost() == null || (url.getPath() != null && url.getPath().endsWith(".m3u8"))) {
             return false;
         }
@@ -159,24 +160,25 @@ public class HttpAudioStreamHandler implements IAudioStreamHandler {
         Optional<MediaRequestToken> token = PlaybackSync.parseMediaRequestToken(url.toString());
         PlaybackRequest request;
         RequestControl control;
-        synchronized(REQUEST_LIFECYCLE_LOCK) {
-            request=consumeRequest(url);
-            if(token.isPresent() && request==null) {
-                IOException failure=new IOException("playback request expired, cancelled, or already consumed");
-                throw failure;
+        synchronized (REQUEST_LIFECYCLE_LOCK) {
+            request = token.map(REQUESTS::consumeToken).orElse(null);
+            if (token.isPresent() && request == null) {
+                throw new IOException("playback request expired, cancelled, or already consumed");
             }
-            var diagnosis=BiliPlaybackDiagnostics.beginHttpWorker(url,
-                    request!=null?request.sessionId():"",
-                    request!=null&&request.pos()!=null?request.pos().toShortString():"",
-                    request!=null&&request.ownerId()!=null?request.ownerId().toString():"",
-                    request!=null&&request.minecartUuid()!=null?request.minecartUuid().toString():"");
-            control=new RequestControl(token.orElse(null),diagnosis);
-            if(token.isPresent()) ACTIVE_REQUEST_CONTROLS.add(control);
+            var diagnosis = BiliPlaybackDiagnostics.beginHttpWorker(url,
+                    request != null ? request.sessionId() : "",
+                    request != null && request.pos() != null ? request.pos().toShortString() : "",
+                    request != null && request.ownerId() != null ? request.ownerId().toString() : "",
+                    request != null && request.minecartUuid() != null ? request.minecartUuid().toString() : "");
+            control = new RequestControl(token.orElse(null), request, diagnosis);
+            token.ifPresent(id -> ACTIVE_REQUESTS.put(id, control));
         }
         try {
             control.checkOpen();
             URL requestUrl=request!=null?URI.create(request.mediaUrl()).toURL():PlaybackSync.strip(url);
-            if (request != null && isNativeNetMusicHost(requestUrl)) {
+            DirectMediaLink direct = DirectMediaLink.kind(requestUrl.toString());
+            if (direct == DirectMediaLink.SILENT_VIDEO) throw new UnsupportedAudioFileException("MP4 中没有音轨");
+            if (direct == DirectMediaLink.AUDIO || direct == null && request != null && isNativeNetMusicHost(requestUrl)) {
                 control.beginFallback();
                 return control.attach(fallbackHttpStream(requestUrl,request,null,control),requestUrl,true);
             }
@@ -220,45 +222,28 @@ public class HttpAudioStreamHandler implements IAudioStreamHandler {
                 modernTurntable ? "AudioStreamWorker" : "BiliCompatAudioStreamWorker",
                 () -> streamDecode(url, fallbackPipe, pipelineRef, errorRef, bodyRef, closed, formatReady,
                         request, startOffsetSeconds, naturalInputEnd,diagnosis));
-        ActiveStreamControl streamControl = null;
-        if (modernTurntable && request != null) {
-            streamControl = new ActiveStreamControl(url, request.pos(), request.playbackSessionId(),
-                    request.minecartUuid(), closed,
-                    bodyRef, worker, fallbackPipe, pipelineRef, formatReady,diagnosis);
-        }
-        if (streamControl != null) {
-            ACTIVE_MODERN_STREAMS.add(streamControl);
-        }
-        final ActiveStreamControl ownedStreamControl = streamControl;
+        CloseAction close = () -> closeWorker(closed, bodyRef, worker, fallbackPipe, pipelineRef, diagnosis, true);
         control.startPreparation(() -> {
             formatReady.countDown();
-            closeWorker(url,closed,bodyRef,worker,fallbackPipe,pipelineRef.get(),ownedStreamControl,diagnosis,true);
-        },worker);
+            close.close();
+        }, worker);
 
         try {
-            awaitFormat(url, closed, bodyRef, worker, formatReady, errorRef,diagnosis);
+            awaitFormat(url, closed, bodyRef, worker, formatReady, errorRef, diagnosis);
+            control.checkOpen();
             LOGGER.debug("HTTP 音频格式就绪: cost={}ms session={} offset={}s host={}",
                     System.currentTimeMillis() - started,
                     request != null ? request.sessionId() : "", startOffsetSeconds, url.getHost());
         } catch (IOException | UnsupportedAudioFileException e) {
             boolean terminal = !(e instanceof NonPipelineAudioException);
             if (terminal) BiliPlaybackDiagnostics.markFailed(diagnosis,e);
-            closeWorker(url,closed,bodyRef,worker,fallbackPipe,pipelineRef.get(),streamControl,diagnosis,terminal);
+            closeWorker(closed, bodyRef, worker, fallbackPipe, pipelineRef, diagnosis, terminal);
             throw e;
         }
-        try {
-            throwIfFailed(errorRef);
-        } catch (IOException | UnsupportedAudioFileException e) {
-            boolean terminal = !(e instanceof NonPipelineAudioException);
-            if (terminal) BiliPlaybackDiagnostics.markFailed(diagnosis,e);
-            closeWorker(url,closed,bodyRef,worker,fallbackPipe,pipelineRef.get(),streamControl,diagnosis,terminal);
-            throw e;
-        }
-
         AudioDecodePipeline pipeline = pipelineRef.get();
         if (pipeline == null) {
             BiliPlaybackDiagnostics.markFailed(diagnosis,new IOException("unable to detect audio format"));
-            closeWorker(url,closed,bodyRef,worker,fallbackPipe,null,streamControl,diagnosis,true);
+            close.close();
             throw new IOException("unable to detect audio format");
         }
 
@@ -286,23 +271,18 @@ public class HttpAudioStreamHandler implements IAudioStreamHandler {
                         new PcmDitheringStream(decoded, decodedFormat, fmt16),
                         fmt16, AudioSystem.NOT_SPECIFIED);
             }
-            return managedStream(decoded,closed,worker,url,bodyRef,fallbackPipe,pipeline,streamControl,errorRef,diagnosis,control);
+            return managedStream(decoded,closed, errorRef, close, diagnosis, control);
         }
         if (pipeline instanceof FlacOpenALPipeline flacPipeline) {
             AudioInputStream tapped = flacPipeline.openTappedStream();
-            return managedStream(tapped,closed,worker,url,bodyRef,fallbackPipe,pipeline,streamControl,errorRef,diagnosis,control);
+            return managedStream(tapped,closed, errorRef, close, diagnosis, control);
         }
         if (pipeline.usesOpenAlOutput()) {
-            return silentStream(format, closed, worker, url, bodyRef, fallbackPipe, pipeline, streamControl,
-                    errorRef,naturalInputEnd,diagnosis,control);
+            return silentStream(format, closed, fallbackPipe, pipeline, errorRef, naturalInputEnd, close, diagnosis, control);
         }
         return managedStream(
                 new AudioInputStream(fallbackPipe, format, AudioSystem.NOT_SPECIFIED),
-                closed,worker,url,bodyRef,fallbackPipe,pipeline,streamControl,errorRef,diagnosis,control);
-    }
-
-    private static PlaybackRequest consumeRequest(URL url) {
-        return PlaybackSync.parseMediaRequestToken(url.toString()).map(REQUESTS::consumeToken).orElse(null);
+                closed, errorRef, close, diagnosis, control);
     }
 
     private static float startOffsetSeconds(PlaybackRequest request) {
@@ -314,13 +294,14 @@ public class HttpAudioStreamHandler implements IAudioStreamHandler {
             throws UnsupportedAudioFileException, IOException {
         try {
             control.checkOpen();
-            LOGGER.debug("Falling back to NetMusic direct HTTP handler for non-fMP4 URL: {}", url);
+            LOGGER.debug("Opening direct audio stream from host {}", url.getHost());
             float startOffsetSeconds = request != null ? request.startOffsetSeconds() : 0f;
             // MP3 Layer III 帧可能依赖之前的 bit reservoir。即使 HTTP Range 的起点
             // 对齐到合法帧，缺失的历史解码状态仍可能让 MP3SPI/JLayer 持续输出白噪音。
             // 自定义 MP3 显式从文件头建解码状态；网易源则在下方通过专用 handler
             // 从头打开，再统一丢弃已播放的 PCM，保留其鉴权和请求头行为。
-            if (request != null && startOffsetSeconds > 1.0f && !isNativeNetMusicHost(url)) {
+            boolean direct = DirectMediaLink.kind(url.toString()) == DirectMediaLink.AUDIO;
+            if (!direct && request != null && startOffsetSeconds > 1.0f && !isNativeNetMusicHost(url)) {
                 AudioInputStream strict = tryOpenSafeCustomMp3Stream(url,request,startOffsetSeconds,control);
                 if (strict != null) {
                     return strict;
@@ -330,7 +311,16 @@ public class HttpAudioStreamHandler implements IAudioStreamHandler {
             NetEaseHttpHandler netEase = new NetEaseHttpHandler();
             control.checkOpen();
             AudioInputStream stream;
-            if (netEase.canHandle(url)) {
+            if (direct) {
+                var input = new BufferedInputStream(new DirectMediaInput(DirectMediaLink.location(url.toString())));
+                try {
+                    control.prepareResource(input::close);
+                    stream = DirectMediaProbe.openAudio(input);
+                } catch (IOException | UnsupportedAudioFileException | RuntimeException e) {
+                    input.close();
+                    throw e;
+                }
+            } else if (netEase.canHandle(url)) {
                 stream = netEase.handle(url);
             } else {
                 stream = new DirectHttpHandler().handle(url);
@@ -636,6 +626,31 @@ public class HttpAudioStreamHandler implements IAudioStreamHandler {
         boolean reachedEndOfInput = false;
 
         try {
+            DirectMediaLink direct = DirectMediaLink.kind(url.toString());
+            if (direct == DirectMediaLink.VIDEO || direct == DirectMediaLink.MP4_AUDIO) {
+                try (var input = new DirectMediaInput(DirectMediaLink.location(url.toString()))) {
+                    bodyRef.set(input);
+                    if (closed.get()) return;
+                    DirectMp4 movie = DirectMp4.open(input);
+                    DirectMp4.Track track = movie.audio();
+                    if (track == null) throw new UnsupportedAudioFileException("MP4 中没有音轨");
+                    long offsetMillis = request == null ? 0 : request.elapsedMillis();
+                    track.prepare(input, offsetMillis);
+                    var selection = AudioPipelineFactory.selectFmp4(track.audioConfig(), track.codec(),
+                            fallbackPipe, closed, request, track.audioStart(offsetMillis));
+                    if (selection instanceof AudioPipelineFactory.Unsupported unsupported)
+                        throw new UnsupportedAudioFileException(unsupported.reason());
+                    AudioDecodePipeline pipeline = ((AudioPipelineFactory.Supported) selection).pipeline();
+                    activatePipeline(url, pipelineRef, pipeline, formatReady, diagnosis, closed);
+                    if (pipelineRef.get() != pipeline) return;
+                    track.read(input, offsetMillis, closed::get, (frame, pts) -> {
+                        decoded[0] += pipeline.onAudioFrame(frame);
+                        mdatBytes[0] += frame.length;
+                    });
+                    reachedEndOfInput = true;
+                }
+                return;
+            }
             Fmp4AudioStreamSeeker.StreamStart streamStart = openFmp4StreamStart(url, request, startOffsetSeconds);
             final float effectiveStartOffsetSeconds = streamStart.startOffsetSeconds();
             try (InputStream body = streamStart.stream()) {
@@ -812,13 +827,10 @@ public class HttpAudioStreamHandler implements IAudioStreamHandler {
     private static AudioInputStream silentStream(
             AudioFormat format,
             AtomicBoolean closed,
-            Thread worker,
-            URL url,
-            AtomicReference<InputStream> bodyRef,
             BlockingAudioPipe fallbackPipe,
             AudioDecodePipeline pipeline,
-            ActiveStreamControl streamControl, AtomicReference<Exception> errorRef,
-            AtomicBoolean naturalInputEnd,BiliPlaybackDiagnostics.Worker diagnosis,RequestControl control) {
+            AtomicReference<Exception> errorRef,
+            AtomicBoolean naturalInputEnd, CloseAction close, BiliPlaybackDiagnostics.Worker diagnosis, RequestControl control) {
         return new AudioInputStream(fallbackPipe, format, AudioSystem.NOT_SPECIFIED) {
             @Override
             public int read() throws IOException {
@@ -841,7 +853,7 @@ public class HttpAudioStreamHandler implements IAudioStreamHandler {
             @Override
             public void close() throws IOException {
                 try {
-                    closeWorker(url,closed,bodyRef,worker,fallbackPipe,pipeline,streamControl,diagnosis,true);
+                    close.close();
                     super.close();
                 } finally { control.finished(diagnosis); }
             }
@@ -851,18 +863,13 @@ public class HttpAudioStreamHandler implements IAudioStreamHandler {
     private static AudioInputStream managedStream(
             AudioInputStream delegate,
             AtomicBoolean closed,
-            Thread worker,
-            URL url,
-            AtomicReference<InputStream> bodyRef,
-            BlockingAudioPipe fallbackPipe,
-            AudioDecodePipeline pipeline,
-            ActiveStreamControl streamControl,AtomicReference<Exception> errorRef,
-            BiliPlaybackDiagnostics.Worker diagnosis,RequestControl control) {
+            AtomicReference<Exception> errorRef, CloseAction close,
+            BiliPlaybackDiagnostics.Worker diagnosis, RequestControl control) {
         return new AudioInputStream(delegate, delegate.getFormat(), AudioSystem.NOT_SPECIFIED) {
             @Override
             public int read(byte[] b, int off, int len) throws IOException {
                 try {
-                    if(closed.get()) throw new com.zhongbai233.net_music_can_play_bili.media.stream.PlaybackStreamCancelledException();
+                    if(closed.get()) throw new PlaybackStreamCancelledException();
                     if(errorRef.get()!=null) throw new IOException("media producer failed",errorRef.get());
                     int read=delegate.read(b,off,len);
                     if(errorRef.get()!=null) throw new IOException("media producer failed",errorRef.get());
@@ -875,24 +882,10 @@ public class HttpAudioStreamHandler implements IAudioStreamHandler {
 
             @Override
             public void close() throws IOException {
-                IOException error = null;
-                try {
-                    closeWorker(url,closed,bodyRef,worker,fallbackPipe,pipeline,streamControl,diagnosis,true);
-                } catch (IOException e) {
-                    error = e;
-                }
-                try {
-                    delegate.close();
-                } catch (IOException e) {
-                    if (error != null) {
-                        error.addSuppressed(e);
-                    } else {
-                        error = e;
-                    }
-                }
-                control.finished(diagnosis);
-                if (error != null) {
-                    throw error;
+                try (delegate) {
+                    close.close();
+                } finally {
+                    control.finished(diagnosis);
                 }
             }
         };
@@ -962,13 +955,12 @@ public class HttpAudioStreamHandler implements IAudioStreamHandler {
     }
 
     private static void closeWorker(
-            URL url,
             AtomicBoolean closed,
             AtomicReference<InputStream> bodyRef,
             Thread worker,
             BlockingAudioPipe fallbackPipe,
-            AudioDecodePipeline pipeline,
-            ActiveStreamControl streamControl,BiliPlaybackDiagnostics.Worker diagnosis,boolean terminal) throws IOException {
+            AtomicReference<AudioDecodePipeline> pipelineRef,
+            BiliPlaybackDiagnostics.Worker diagnosis, boolean terminal) throws IOException {
         if (closed.compareAndSet(false,true) && terminal) {
             BiliPlaybackDiagnostics.markClosed(diagnosis);
         }
@@ -976,12 +968,11 @@ public class HttpAudioStreamHandler implements IAudioStreamHandler {
         fallbackPipe.closeWriter();
         fallbackPipe.close();
         worker.interrupt();
-        if (pipeline != null) {
-            pipeline.close();
-        }
-        LifecycleClose.join(worker, WORKER_JOIN_TIMEOUT_MILLIS);
-        if (streamControl != null) {
-            streamControl.unregister();
+        AudioDecodePipeline pipeline = pipelineRef.getAndSet(null);
+        try {
+            if (pipeline != null) pipeline.close();
+        } finally {
+            LifecycleClose.join(worker, WORKER_JOIN_TIMEOUT_MILLIS);
         }
     }
 
@@ -1026,7 +1017,7 @@ public class HttpAudioStreamHandler implements IAudioStreamHandler {
             private final AtomicBoolean closed=new AtomicBoolean();
             @Override public int read() throws IOException {
                 try {
-                    if(control.isCancelled()) throw new com.zhongbai233.net_music_can_play_bili.media.stream.PlaybackStreamCancelledException();
+                    if(control.isCancelled()) throw new PlaybackStreamCancelledException();
                     int n=delegate.read();
                     if(n<0 && !belowTap) BiliPlaybackDiagnostics.markClosed(diagnosis);
                     return n;
@@ -1034,7 +1025,7 @@ public class HttpAudioStreamHandler implements IAudioStreamHandler {
             }
             @Override public int read(byte[] bytes,int offset,int length) throws IOException {
                 try {
-                    if(control.isCancelled()) throw new com.zhongbai233.net_music_can_play_bili.media.stream.PlaybackStreamCancelledException();
+                    if(control.isCancelled()) throw new PlaybackStreamCancelledException();
                     int n=delegate.read(bytes,offset,length);
                     if(n<0 && !belowTap) BiliPlaybackDiagnostics.markClosed(diagnosis);
                     return n;
@@ -1054,114 +1045,121 @@ public class HttpAudioStreamHandler implements IAudioStreamHandler {
         };
     }
 
-    @FunctionalInterface private interface CloseAction {void close() throws IOException;}
+    @FunctionalInterface
+    private interface CloseAction {
+        void close() throws IOException;
+    }
 
-    /** One physical request owns preparation and its final stream, independently of the latest displayed song. */
+    /** 同一次请求在准备、解码和回退期间共用取消入口。 */
     private static final class RequestControl {
         private final MediaRequestToken token;
+        private final PlaybackRequest request;
         private volatile BiliPlaybackDiagnostics.Worker diagnosis;
-        private boolean cancelled,finished;
+        private boolean cancelled;
+        private boolean finished;
         private CloseAction preparation;
         private AudioInputStream attached;
-        RequestControl(MediaRequestToken token,BiliPlaybackDiagnostics.Worker diagnosis) {
-            this.token=token;this.diagnosis=diagnosis;
+
+        RequestControl(MediaRequestToken token, PlaybackRequest request, BiliPlaybackDiagnostics.Worker diagnosis) {
+            this.token = token;
+            this.request = request;
+            this.diagnosis = diagnosis;
         }
+
         synchronized void checkOpen() throws IOException {
-            Throwable failure=BiliPlaybackDiagnostics.failure(diagnosis);
-            if(failure instanceof IOException io) throw io;
-            if(failure!=null) throw new IOException("playback request failed",failure);
-            if(cancelled || finished || BiliPlaybackDiagnostics.terminalOrRetired(diagnosis)) {
-                throw new com.zhongbai233.net_music_can_play_bili.media.stream.PlaybackStreamCancelledException();
+            Throwable failure = BiliPlaybackDiagnostics.failure(diagnosis);
+            if (failure instanceof IOException io) throw io;
+            if (failure != null) throw new IOException("playback request failed", failure);
+            if (cancelled || finished || BiliPlaybackDiagnostics.terminalOrRetired(diagnosis)) {
+                throw new PlaybackStreamCancelledException();
             }
         }
-        synchronized boolean isCancelled() {return cancelled;}
-        synchronized void startPreparation(CloseAction close,Thread worker) throws IOException {
-            checkOpen();preparation=close;worker.start();
+
+        synchronized boolean isCancelled() {
+            return cancelled;
         }
+
+        synchronized void startPreparation(CloseAction close, Thread worker) throws IOException {
+            prepareResource(close);
+            try {
+                worker.start();
+            } catch (RuntimeException | Error failure) {
+                BiliPlaybackDiagnostics.markFailed(diagnosis, failure);
+                preparation = null;
+                try {
+                    close.close();
+                } catch (IOException | RuntimeException cleanup) {
+                    failure.addSuppressed(cleanup);
+                } finally {
+                    finished(diagnosis);
+                }
+                throw failure;
+            }
+        }
+
         synchronized void prepareResource(CloseAction close) throws IOException {
-            try {checkOpen();}
-            catch(IOException stopped) {
-                try {close.close();}catch(IOException | RuntimeException cleanup) {stopped.addSuppressed(cleanup);}
+            try {
+                checkOpen();
+            } catch (IOException stopped) {
+                try {
+                    close.close();
+                } catch (IOException | RuntimeException cleanup) {
+                    stopped.addSuppressed(cleanup);
+                }
                 throw stopped;
             }
-            preparation=close;
+            preparation = close;
         }
+
         synchronized void beginFallback() throws IOException {
-            checkOpen();preparation=null;diagnosis=BiliPlaybackDiagnostics.beginFallback(diagnosis);checkOpen();
+            checkOpen();
+            preparation = null;
+            diagnosis = BiliPlaybackDiagnostics.beginFallback(diagnosis);
+            checkOpen();
         }
-        synchronized AudioInputStream attach(AudioInputStream stream,URL url,boolean fallback) throws IOException {
-            try {checkOpen();}
-            catch(IOException stopped) {
-                try {stream.close();}catch(IOException | RuntimeException cleanup) {stopped.addSuppressed(cleanup);}
-                throw stopped;
-            }
-            attached=stream;preparation=null;
-            if(fallback) {
-                BiliPlaybackDiagnostics.updateFormat(diagnosis,url,"unknown",stream.getFormat().getEncoding().toString(),
-                        stream.getFormat(),"NetMusic HTTP fallback; output audio format");
+
+        synchronized AudioInputStream attach(AudioInputStream stream, URL url, boolean fallback) throws IOException {
+            prepareResource(stream::close);
+            attached = stream;
+            preparation = null;
+            if (fallback) {
+                BiliPlaybackDiagnostics.updateFormat(diagnosis, url, "unknown", stream.getFormat().getEncoding().toString(),
+                        stream.getFormat(), "NetMusic HTTP fallback; output audio format");
             }
             return stream;
         }
+
         synchronized void finished(BiliPlaybackDiagnostics.Worker owner) {
-            if(owner!=diagnosis) return;
-            finished=true;attached=null;preparation=null;
-            BiliPlaybackDiagnostics.markClosed(owner);ACTIVE_REQUEST_CONTROLS.remove(this);
-        }
-        void cancel() {
-            AudioInputStream stream;CloseAction preparing;
-            synchronized(this) {
-                if(cancelled || finished) return;
-                cancelled=true;stream=attached;attached=null;preparing=preparation;preparation=null;
-                BiliPlaybackDiagnostics.markClosed(diagnosis);ACTIVE_REQUEST_CONTROLS.remove(this);
-            }
-            try {
-                if(stream!=null) stream.close();
-                else if(preparing!=null) preparing.close();
-            } catch(IOException | RuntimeException e) {LOGGER.debug("Failed to close owned HTTP playback request",e);}
-        }
-    }
-
-    private static final class ActiveStreamControl {
-        private final URL url;
-        private final BlockPos pos;
-        private final Optional<PlaybackSessionId> playbackSessionId;
-        private final UUID minecartUuid;
-        private final AtomicBoolean closed;
-        private final AtomicReference<InputStream> bodyRef;
-        private final Thread worker;
-        private final BlockingAudioPipe fallbackPipe;
-        private final AtomicReference<AudioDecodePipeline> pipelineRef;
-        private final CountDownLatch formatReady;
-        private final BiliPlaybackDiagnostics.Worker diagnosis;
-
-        private ActiveStreamControl(URL url, BlockPos pos, Optional<PlaybackSessionId> playbackSessionId,
-                UUID minecartUuid, AtomicBoolean closed,
-                AtomicReference<InputStream> bodyRef, Thread worker, BlockingAudioPipe fallbackPipe,
-                AtomicReference<AudioDecodePipeline> pipelineRef,CountDownLatch formatReady,BiliPlaybackDiagnostics.Worker diagnosis) {
-            this.url = url;
-            this.pos = AudioUtils.copyPos(pos);
-            this.playbackSessionId = playbackSessionId != null ? playbackSessionId : Optional.empty();
-            this.minecartUuid = minecartUuid;
-            this.closed = closed;
-            this.bodyRef = bodyRef;
-            this.worker = worker;
-            this.fallbackPipe = fallbackPipe;
-            this.pipelineRef = pipelineRef;
-            this.formatReady = formatReady;
-            this.diagnosis=diagnosis;
-        }
-
-        private void close() {
-            try {
-                formatReady.countDown();
-                closeWorker(url,closed,bodyRef,worker,fallbackPipe,pipelineRef.get(),this,diagnosis,true);
-            } catch (IOException e) {
-                LOGGER.debug("Failed to close modern audio stream during client cleanup: {}", e.getMessage());
-            }
+            if (owner != diagnosis) return;
+            finished = true;
+            attached = null;
+            preparation = null;
+            unregister();
         }
 
         private void unregister() {
-            ACTIVE_MODERN_STREAMS.remove(this);
+            BiliPlaybackDiagnostics.markClosed(diagnosis);
+            if (token != null) ACTIVE_REQUESTS.remove(token, this);
+        }
+
+        void cancel() {
+            AudioInputStream stream;
+            CloseAction preparing;
+            synchronized (this) {
+                if (cancelled || finished) return;
+                cancelled = true;
+                stream = attached;
+                attached = null;
+                preparing = preparation;
+                preparation = null;
+                unregister();
+            }
+            try {
+                if (stream != null) stream.close();
+                else if (preparing != null) preparing.close();
+            } catch (IOException | RuntimeException failure) {
+                LOGGER.debug("释放已取消的 HTTP 音频请求失败", failure);
+            }
         }
     }
 
@@ -1171,14 +1169,15 @@ public class HttpAudioStreamHandler implements IAudioStreamHandler {
             return;
         }
         PlaybackSessionId currentSessionId = playbackSessionId.orElseThrow();
-        for (ActiveStreamControl control : ACTIVE_MODERN_STREAMS) {
+        for (RequestControl control : ACTIVE_REQUESTS.values()) {
+            PlaybackRequest active = control.request;
             boolean sameSource = minecartUuid != null
-                    ? minecartUuid.equals(control.minecartUuid)
-                    : control.minecartUuid == null && control.pos != null && control.pos.equals(pos);
-            if (sameSource && !playbackSessionId.equals(control.playbackSessionId)) {
+                    ? minecartUuid.equals(active.minecartUuid())
+                    : active.minecartUuid() == null && pos.equals(active.pos());
+            if (sameSource && !playbackSessionId.equals(active.playbackSessionId())) {
                 LOGGER.debug("关闭旧现代音频流: pos={} oldSession={} newSession={}", pos,
-                        control.playbackSessionId.map(session -> session.value()).orElse(""), currentSessionId);
-                control.close();
+                        active.playbackSessionId().map(session -> session.value()).orElse(""), currentSessionId);
+                control.cancel();
             }
         }
     }

@@ -1,14 +1,19 @@
 package com.zhongbai233.net_music_can_play_bili.media.audio;
 
+import com.zhongbai233.net_music_can_play_bili.bili.SpeakerAudioRelay;
+import com.zhongbai233.net_music_can_play_bili.blockentity.SpeakerBlockEntity;
 import com.zhongbai233.net_music_can_play_bili.client.audio.SpeakerReflection;
 import com.zhongbai233.net_music_can_play_bili.client.audio.SpeakerReflectionSend;
 import com.zhongbai233.net_music_can_play_bili.client.audio.SpeakerReflectionKey;
 import com.zhongbai233.net_music_can_play_bili.client.audio.SpeakerRoomResponse;
 import com.zhongbai233.net_music_can_play_bili.client.audio.SpeakerTransmission;
+import com.zhongbai233.net_music_can_play_bili.media.sync.PlaybackPresentationEnvelope;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.openal.AL;
+import org.lwjgl.openal.AL10;
 import org.lwjgl.openal.EXTEfx;
 import org.lwjgl.openal.ALC;
 import org.lwjgl.openal.ALC10;
@@ -28,6 +33,82 @@ class SpeakerReflectionOutputTest {
     @Test
     void recordsSampleAccurateSidedReflectionsAndClearsQueuedWetSoundWhenSeeking() {
         withLoopback(this::checkReflections);
+    }
+
+    @Test
+    void isolatedLfeBurstEndsWhileTheListenerSitsStillAndStaysSilentAfterMoving() {
+        withLoopback(2, device -> {
+            float[] output = renderBassBurst(device, SpeakerBlockEntity.CH_LFE);
+            double burst = energy(output, RATE / 3, RATE / 2);
+            assertTrue(burst > 0.001, "the subwoofer must play the cue");
+            assertTrue(energy(output, RATE / 2, RATE / 2 + RATE / 20) > burst * .001,
+                    "the final low frequency arrival must reach the listener");
+            assertTrue(energy(output, RATE, RATE * 2) < burst * 1e-8, "standing still");
+            assertTrue(energy(output, 2 * RATE, 3 * RATE) < burst * 1e-8, "after moving");
+            if (AL.getCapabilities().ALC_EXT_EFX) {
+                float[] front = renderBassBurst(device, SpeakerBlockEntity.CH_L);
+                assertTrue(energy(front, RATE, 2 * RATE) > energy(front, RATE / 3, RATE / 2) * 1e-6,
+                        "the front speaker still excites the room with the same cue");
+            }
+        });
+    }
+
+    private float[] renderBassBurst(long device, int channel) {
+        var relay = new SpeakerAudioRelay();
+        var room = new SpeakerReverbBus();
+        var doorway = new SpeakerReverbBus(1);
+        try {
+            BlockPos source = new BlockPos(4, 0, -8);
+            relay.setPhysicalSpeaker(source);
+            relay.setChannelIndex(channel);
+            relay.setUserVolume(1);
+            relay.setHandlerStarted(true);
+            // Loopback renders seconds of media in milliseconds. Start at an already occupied seat.
+            var fade = SpeakerAudioRelay.class.getDeclaredField("presentationEnvelope");
+            fade.setAccessible(true);
+            ((PlaybackPresentationEnvelope) fade.get(relay)).gain(true,
+                    System.nanoTime() - PlaybackPresentationEnvelope.DURATION_NANOS);
+            relay.setRoomBus(room);
+            relay.setDoorwayBus(doorway);
+            relay.updateDoorwaySend(1);
+            var response = new SpeakerRoomResponse(3.9f, 2.5f, 1.2f, .039f, .38f);
+            room.update(response);
+            doorway.update(response);
+            relay.setSpeakerReflections(List.of(new SpeakerReflection(source.getCenter(), new Vec3(5, 0, -8),
+                    Vec3.ZERO, Direction.WEST, "stone", .036, .66f, .54f)));
+            float[] result = new float[3 * RATE * 2];
+            float[] ears = new float[3];
+            int submitted = 0;
+            for (int start = 0; start < 3 * RATE; start += 256) {
+                while (submitted < start + 2048) {
+                    float[] block = new float[256];
+                    for (int i = 0; i < block.length; i++) {
+                        int sample = submitted + i;
+                        if (sample >= RATE / 4 && sample < RATE / 2)
+                            block[i] = (float) (.65 * Math.sin(2 * Math.PI * 55 * sample / RATE));
+                    }
+                    relay.feedChannel(block);
+                    submitted += block.length;
+                }
+                ears[0] = start < 2 * RATE ? 0 : 1;
+                AL10.alListener3f(AL10.AL_POSITION, ears[0], 0, 0);
+                relay.setListenerEar(new Vec3(ears[0], 0, 0));
+                relay.tick(ears);
+                float[] rendered = new float[512];
+                SOFTLoopback.alcRenderSamplesSOFT(device, rendered, 256);
+                System.arraycopy(rendered, 0, result, 2 * start, Math.min(rendered.length, result.length - 2 * start));
+            }
+            return result;
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError(error);
+        } finally {
+            AL10.alListener3f(AL10.AL_POSITION, 0, 0, 0);
+            relay.cleanup();
+            room.clear();
+            doorway.clear();
+            OpenALNativeDeleteQueue.drainNow();
+            SOFTLoopback.alcRenderSamplesSOFT(device, new float[1024], 512);
+        }
     }
 
     @Test

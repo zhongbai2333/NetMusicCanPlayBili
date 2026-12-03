@@ -1,9 +1,12 @@
 package com.zhongbai233.net_music_can_play_bili.block;
 
 import com.mojang.serialization.MapCodec;
+import com.zhongbai233.net_music_can_play_bili.blockentity.ProjectorSourceBinding;
 import com.zhongbai233.net_music_can_play_bili.blockentity.LyricProjectorBlockEntity;
 import com.zhongbai233.net_music_can_play_bili.client.LyricProjectorClient;
 import com.zhongbai233.net_music_can_play_bili.link.LinkHelper;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.RandomSource;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
@@ -71,6 +74,11 @@ public class LyricProjectorBlock extends Block implements EntityBlock {
     @Override
     public BlockState getStateForPlacement(BlockPlaceContext context) {
         return defaultBlockState().setValue(FACING, Direction.UP);
+    }
+
+    @Override
+    protected void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
+        ProjectorSourceBinding.checkSource(level, pos);
     }
 
     @Override

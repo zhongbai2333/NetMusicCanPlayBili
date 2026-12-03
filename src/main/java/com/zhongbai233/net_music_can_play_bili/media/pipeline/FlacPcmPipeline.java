@@ -1,5 +1,6 @@
 package com.zhongbai233.net_music_can_play_bili.media.pipeline;
 
+import com.zhongbai233.net_music_can_play_bili.media.audio.AudioStartAlignment;
 import com.github.tartaricacid.netmusic.soundlibs.org.jflac.sound.spi.Flac2PcmAudioInputStream;
 import com.zhongbai233.net_music_can_play_bili.media.stream.BlockingAudioPipe;
 
@@ -15,12 +16,18 @@ import java.io.InputStream;
 public final class FlacPcmPipeline extends AbstractAudioPipeline {
     private final AudioFormat format;
     private final BlockingAudioPipe output;
+    private final AudioStartAlignment start;
     private long compressedBytes;
 
     public FlacPcmPipeline(byte[] dfLa, BlockingAudioPipe output) throws IOException {
+        this(dfLa, output, AudioStartAlignment.NONE);
+    }
+
+    FlacPcmPipeline(byte[] dfLa, BlockingAudioPipe output, AudioStartAlignment start) throws IOException {
         super("fMP4", "flac", null, false);
         this.format = FlacStreamSupport.audioFormat(dfLa);
         this.output = output;
+        this.start = start;
         FlacStreamSupport.writeNativeHeader(output, dfLa);
     }
 
@@ -57,7 +64,7 @@ public final class FlacPcmPipeline extends AbstractAudioPipeline {
     }
 
     public AudioInputStream openDecodedStream() {
-        return new Flac2PcmAudioInputStream(output, format, AudioSystem.NOT_SPECIFIED);
+        return start.alignDecoded(new Flac2PcmAudioInputStream(output, format, AudioSystem.NOT_SPECIFIED));
     }
 
 }

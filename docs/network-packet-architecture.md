@@ -1,6 +1,6 @@
 # NetMusicCanPlayBili 网络包架构
 
-> 当前使用 NeoForge payload registrar `16` 和短命名空间 `ncpb`。共 **51 个本地 payload**（30 C→S、21 S→C），另有上游 NetMusic 的刻录/播放兼容消息链。
+> 当前使用 NeoForge payload registrar `17` 和短命名空间 `ncpb`。共 **51 个本地 payload**（30 C→S、21 S→C），另有上游 NetMusic 的刻录/播放兼容消息链。
 
 两点框选使用 `ProjectorFramePacket`。服务端在玩家靠近设备时记录本次编辑目标，提交时复查权限、维度、设备实例和选区尺寸。取消会清除本次编辑目标。手持新设备时，两角先保存在客户端。选定安装格后，`ProjectorPlacementPacket` 为下一次原版放置登记幕布和请求号，服务端在事务提交后用 `ProjectorPlacementResult` 确认。放置被拒时玩家可以保留选区重试。
 
@@ -25,7 +25,7 @@ flowchart LR
         C_WL["白名单管理 UI<br/>活动/历史 · 备注删除 · 评论 · 导出 · 预览<br/>请求号关联 · 幂等重试 · 失败保留输入 · 键盘操作"]:::client
         C_MP4["MP4 客户端<br/>状态脏合并 · 控制 · 自动恢复<br/>失败重试 · EOF/失败回报"]:::client
         C_PAD["Pad 客户端<br/>10t 文档合并 · 发布 · 播放控制"]:::client
-        C_CD["上游刻录 UI Mixin<br/>异步解析 B 站信息"]:::upstream
+        C_CD["NetMusic 刻录界面<br/>刻录机解析 B 站选集 · 电脑探测第三方直链"]:::upstream
     end
 
     subgraph C2S["② C → S：30 个本地请求包"]
@@ -76,8 +76,8 @@ flowchart LR
 
     subgraph NETMUSIC["⑦ 上游 NetMusic 兼容协议（不属于 ncpb payload）"]
         direction TB
-        U_SET["SetMusicIDMessage<br/>CDBurner → 服务端"]:::upstream
-        U_GUARD["SetMusicIDMessageMixin<br/>SongInfo sanitize<br/>拒绝 CDN 直链 · 执行白名单"]:::gate
+        U_SET["SetMusicIDMessage<br/>唱片刻录机 / 电脑 → 服务端"]:::upstream
+        U_GUARD["SetMusicIDMessageMixin<br/>规范化 B 站选集 · 拦截 B 站临时 CDN 地址<br/>按服务端配置校验白名单"]:::gate
         U_MUSIC["MusicToClientMessage<br/>现代唱片机 → tracking players"]:::upstream
         U_CLIENT["MusicToClientMessageClientMixin<br/>接管默认播放<br/>歌词/视频/ModernTurntableSound"]:::upstream
     end
@@ -141,6 +141,8 @@ flowchart LR
 ```
 
 ## 协议维护入口
+
+协议 17 的白名单消息可以传输最长 8192 个字符的第三方直链资源标识，其他审核标识仍限 512 个字符。升级时需要同时更新客户端和服务端，协议 16 与 17 在连接协商时会被判定为不兼容。
 
 注册清单以 `src/main/java/com/zhongbai233/net_music_can_play_bili/network/ModernTurntableNetwork.java` 为准。
 新增或调整 payload 时，同步检查协议版本、方向、Codec、handler 和本图；上游 NetMusic 消息不计入本地 payload 数量。

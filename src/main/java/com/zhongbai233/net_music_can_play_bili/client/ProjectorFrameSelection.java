@@ -16,6 +16,7 @@ import com.zhongbai233.net_music_can_play_bili.item.ProjectorBlockItem;
 import com.zhongbai233.net_music_can_play_bili.network.ProjectorFramePacket;
 import com.zhongbai233.net_music_can_play_bili.network.ProjectorPlacementPacket;
 import com.zhongbai233.net_music_can_play_bili.network.ProjectorPlacementResult;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ThreadLocalRandom;
 import net.minecraft.client.Minecraft;
@@ -23,6 +24,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
+import com.zhongbai233.net_music_can_play_bili.client.renderer.LyricFrameLayout;
 import com.zhongbai233.net_music_can_play_bili.client.renderer.RenderVertexUtils;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.core.BlockPos;
@@ -330,14 +332,21 @@ public final class ProjectorFrameSelection {
         if (valid && lyrics) {
             var original = Component.translatable("gui.net_music_can_play_bili.frame.lyric_sample");
             var translation = Component.translatable("gui.net_music_can_play_bili.frame.translation_sample");
-            float scale = (float) Math.min(Math.abs(h) / 28,
-                    Math.abs(w) * 0.9 / Math.max(mc.font.width(original), mc.font.width(translation)));
+            float width = (float) Math.abs(w), height = (float) Math.abs(h);
+            var rows = active.target instanceof LyricProjectorBlockEntity projector && projector.getProjectionMode() >= 1
+                    ? LyricFrameLayout.scrolling(mc.font, width, height, List.of(
+                            Component.translatable("gui.net_music_can_play_bili.frame.previous_lyric"), original,
+                            Component.translatable("gui.net_music_can_play_bili.frame.next_lyric")), 1, 1, 0xFFFFFFFF)
+                    : LyricFrameLayout.subtitles(mc.font, width, height, original, 0xFFFFFFFF, translation, 0xFF85DFD5);
             stack.translate(w / 2, h / 2, 0.005);
-            stack.scale(scale, -scale, scale);
-            collector.submitText(stack, -mc.font.width(original) / 2f, -11, original.getVisualOrderText(), false,
-                    Font.DisplayMode.NORMAL, RenderVertexUtils.FULL_BRIGHT, 0xFFFFFFFF, 0, 0);
-            collector.submitText(stack, -mc.font.width(translation) / 2f, 2, translation.getVisualOrderText(), false,
-                    Font.DisplayMode.NORMAL, RenderVertexUtils.FULL_BRIGHT, 0xFF85DFD5, 0, 0);
+            for (var row : rows) {
+                stack.pushPose();
+                stack.translate(0, -row.top(), 0);
+                stack.scale(row.scale(), -row.scale(), row.scale());
+                collector.submitText(stack, -mc.font.width(row.text()) / 2f, 0, row.text(), false,
+                        Font.DisplayMode.NORMAL, RenderVertexUtils.FULL_BRIGHT, row.color(), 0, 0);
+                stack.popPose();
+            }
         }
     }
 

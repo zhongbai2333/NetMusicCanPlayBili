@@ -488,7 +488,9 @@ public class SpeakerAudioRelay {
             }
             float roomCoupling = Math.max(transmission.gain(), detour == null ? 0 : detour.lowGain());
             sa.setSpeakerArrivalDirection(arrival, listenerPos);
-            boolean reverb = BiliConfig.speakerOcclusionEnabled && BiliConfig.speakerReverbEnabled;
+            // 低音炮通过上面的几何反射和绕射保留房间感。再送入全频晚期混响会让孤立的低频延续数秒。
+            boolean reverb = channelIndex != SpeakerBlockEntity.CH_LFE
+                    && BiliConfig.speakerOcclusionEnabled && BiliConfig.speakerReverbEnabled;
             float distanceSend = AudioPlaybackRange.roomSendRatio(meters);
             sa.setSpeakerMix(g, transmission, reverb ? roomBus : null, roomCoupling * distanceSend,
                     reverb && BiliConfig.speakerDiffractionEnabled ? doorwayBus : null, doorwaySend * distanceSend);
@@ -654,8 +656,7 @@ public class SpeakerAudioRelay {
         waitingForSharedClock = false;
         reflections = List.of();
         if (acoustics != null) acoustics.reset();
-        if (physicalSpeaker != null) SpeakerRayDebug.publishDiffraction(physicalSpeaker, null);
-        if (physicalSpeaker != null) SpeakerRayDebug.publishReflections(physicalSpeaker, List.of());
+        if (!closed) clearRayDebug();
         started = false;
         handlerStarted = false;
         pendingFed = 0;
@@ -707,11 +708,25 @@ public class SpeakerAudioRelay {
     private volatile boolean closed;
     private final AtomicBoolean cleanupStarted = new AtomicBoolean();
 
+    /** 先停止接收音频并清除当前世界的射线，原生资源可以稍后释放。 */
+    public synchronized void retire() {
+        if (closed) return;
+        closed = true;
+        clearRayDebug();
+    }
+
+    private void clearRayDebug() {
+        if (physicalSpeaker != null) {
+            SpeakerRayDebug.publishDiffraction(physicalSpeaker, null);
+            SpeakerRayDebug.publishReflections(physicalSpeaker, List.of());
+        }
+    }
+
     public void cleanup() {
         if (!cleanupStarted.compareAndSet(false, true)) {
             return;
         }
-        closed = true;
+        retire();
         hardStopOutput();
         started = false;
         handlerStarted = false;

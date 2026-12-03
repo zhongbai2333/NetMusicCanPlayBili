@@ -1,6 +1,6 @@
 # 开发与验证
 
-本文记录当前开发入口、构建与验证分工。产品操作见[游玩指南](play-guide.md)，逐次变更、旧方案和旧机器上的实测结果见[历史档案](archive/README.md)。
+本文记录当前开发入口、构建与验证分工。产品操作见[游玩指南](play-guide.md)。
 
 ## 本地构建
 
@@ -33,7 +33,7 @@ bash gradlew build platformTest
 git diff --check
 ```
 
-具体门槛见[测试分工](testing/architecture-split-gates.md)。提交前检查工作区，确认本次改动范围、删除和新增文件；不把临时日志、凭据、构建产物或仅属于本机的配置加入提交。临时绕过项和未执行的验证应写入交付说明。
+重构前先记录 `test` 与 `platformTest` 基线，以区分已有失败与本次回归；行为回归必须修复，仅锁定内部结构的断言可调整或删除，但应保留涉及数据、会话或资源后果的回归。测试依赖不得进入生产 JAR；提交前检查工作区，确认改动、删除和新增范围，不把临时日志、凭据、构建产物或本机配置加入提交。临时绕过项和未执行的验证应写入交付说明。
 
 修改 `src/bench` 时，至少编译相应源码；实际场景另按开关运行：
 
@@ -50,6 +50,7 @@ bash gradlew compileBenchJava -PenableModBench=true
 | MP4/Pad 服务端播放 | `MP4PlaybackSyncManager` 编排；`MP4PlaybackCommands` 处理手动命令；`MP4PlaybackTerminationApplication` 协调结束 |
 | 会话、位置与进度 | `MP4PlaybackSourceSessionRegistry`、`MP4PlaybackSourceDiscovery`、`MP4PlaybackProgressPersistence` |
 | 客户端音频会话 | `ModernTurntablePlaybackCoordinator`、`ClientPlaybackSession`、`ClientMediaPlaybackRegistry` 与 `ClientMediaSoundRegistry` |
+| 实体音箱声学 | [声学设计](speaker-acoustics.md)；`SpeakerReflectionScheduler`、`SpeakerDiffractionSearch`、`ListenerRoomAcoustics`、`SpeakerAudioRelay` |
 | Pad 文档、发布和地图 | [Pad 当前设计](pad-design.md)；`PadDocumentStore`、`PadDocumentSavedData`、`PadMapClientCache`、`PadMapSampler` |
 | 中控台 | [稳定设计](control-console-design.md)；`ControlConsoleBlockEntity`、`ControlConsoleConfigPacket` 和场景编辑器宿主 |
 | 视频 native 与发布能力 | [能力说明](release-native-capabilities.md)、`src/main/resources/native/README.md` |

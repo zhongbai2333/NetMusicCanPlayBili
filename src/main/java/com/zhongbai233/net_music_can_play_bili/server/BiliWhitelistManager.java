@@ -1,5 +1,8 @@
 package com.zhongbai233.net_music_can_play_bili.server;
 
+import com.zhongbai233.net_music_can_play_bili.network.WhitelistPreviewPacket;
+import com.zhongbai233.net_music_can_play_bili.network.WhitelistReviewActionPacket;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParseException;
@@ -7,6 +10,7 @@ import com.mojang.logging.LogUtils;
 import com.zhongbai233.net_music_can_play_bili.Config;
 import com.zhongbai233.net_music_can_play_bili.NetMusicCanPlayBili;
 import com.zhongbai233.net_music_can_play_bili.bili.BiliApiClient;
+import com.zhongbai233.net_music_can_play_bili.media.direct.DirectMediaLink;
 import com.zhongbai233.net_music_can_play_bili.bili.BiliSongInfoSanitizer;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
@@ -52,7 +56,13 @@ public final class BiliWhitelistManager {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
     private static final String DATA_FILE = NetMusicCanPlayBili.MODID + "_link_whitelist.json";
     static final int MAX_AUDIT_TEXT_LENGTH = 256;
-    private static final int MAX_REVIEW_RESOURCE_LENGTH = 512;
+    public static final int MAX_REVIEW_RESOURCE_LENGTH = 8192;
+
+    /** 签名直链沿用完整资源身份，其他审核输入保留原有长度上限。 */
+    public static int reviewResourceLimit(String id) {
+        String raw = id.regionMatches(true, 0, "url:", 0, 4) ? id.substring(4) : id;
+        return DirectMediaLink.location(raw) == null ? 512 : MAX_REVIEW_RESOURCE_LENGTH;
+    }
     private static final String LEGACY_REMOVAL_NOTE = "系统兼容调用";
 
     private static final ThreadPoolExecutor SHORT_LINK_EXECUTOR = new ThreadPoolExecutor(
@@ -82,8 +92,21 @@ public final class BiliWhitelistManager {
         return server != null && server != closingServer.get()
                 && net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer() == server;
     }
-    public static void serverClosing(MinecraftServer server) { closingServer = new java.lang.ref.WeakReference<>(server); }
-    public static void clearCanonicalCache() { SHORT_LINK_CACHE.clear(); }
+    public static void serverClosing(MinecraftServer server) {
+        closingServer = new java.lang.ref.WeakReference<>(server);
+    }
+
+    public static void clearCanonicalCache() {
+        SHORT_LINK_CACHE.clear();
+    }
+
+    public static void onServerStopping(ServerStoppingEvent event) {
+        serverClosing(event.getServer());
+        WhitelistReviewActionPacket.clearPendingShortMutations();
+        WhitelistPreviewPacket.clearPendingPreviews();
+        DeferredDiscRequests.clear();
+        clearCanonicalCache();
+    }
 
     public static boolean canonicalReady(String raw) {
         return shortLinkKey(raw).map(SHORT_LINK_CACHE::ready).orElse(true);
@@ -256,7 +279,7 @@ public final class BiliWhitelistManager {
             return AddResult.invalid();
         }
         String canonicalId = canonical.get().key();
-        if (canonicalId.length() > MAX_REVIEW_RESOURCE_LENGTH) {
+        if (canonicalId.length() > reviewResourceLimit(canonicalId)) {
             return AddResult.invalid();
         }
 
@@ -619,20 +642,37 @@ public final class BiliWhitelistManager {
                 return value;
             }
             if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme) || "ftp".equalsIgnoreCase(scheme)) {
-                String host = uri.getHost();
-                URI normalized = new URI(
-                        scheme.toLowerCase(java.util.Locale.ROOT),
-                        uri.getUserInfo(),
-                        host == null ? null : host.toLowerCase(java.util.Locale.ROOT),
-                        uri.getPort(),
-                        uri.getPath(),
-                        uri.getQuery(),
-                        null);
-                return normalized.toASCIIString();
+                String authority = uri.getRawAuthority();
+                if (authority == null || uri.getHost() == null) return value;
+                String user = uri.getRawUserInfo();
+                int hostStart = user == null ? 0 : user.length() + 1;
+                String normalizedAuthority = authority.substring(0, hostStart)
+                        + authority.substring(hostStart).toLowerCase(java.util.Locale.ROOT);
+                String query = uri.getRawQuery();
+                return URI.create(scheme.toLowerCase(java.util.Locale.ROOT) + "://" + normalizedAuthority
+                        + uri.getRawPath() + (query == null ? "" : "?" + query)).toASCIIString();
             }
             return uri.normalize().toString();
         } catch (Exception ignored) {
             return value;
+        }
+    }
+
+    /** 旧记录可能把转义的分隔符解开。仅在原始录入和旧键可相互印证时恢复精确地址。 */
+    private static String restoreEscapedUrl(Entry entry) {
+        if (!entry.id.startsWith("url:") || !entry.originalInput.contains("%")) return null;
+        String raw = entry.originalInput;
+        if (raw.regionMatches(true, 0, "url:", 0, 4)) raw = raw.substring(4);
+        URI uri = DirectMediaLink.location(raw.trim());
+        if (uri == null) return null;
+        String corrected = "url:" + normalizeUrl(uri.toString());
+        if (corrected.equals(entry.id)) return null;
+        try {
+            URI legacy = new URI(uri.getScheme().toLowerCase(java.util.Locale.ROOT), null,
+                    uri.getHost().toLowerCase(java.util.Locale.ROOT), uri.getPort(), uri.getPath(), uri.getQuery(), null);
+            return entry.id.equals("url:" + legacy.toASCIIString()) ? corrected : null;
+        } catch (java.net.URISyntaxException ignored) {
+            return null;
         }
     }
 
@@ -693,6 +733,15 @@ public final class BiliWhitelistManager {
             }
             entries.values().removeIf(java.util.Objects::isNull);
             entries.values().forEach(entry -> entry.normalizeAfterLoad());
+            for (var stored : new ArrayList<>(entries.entrySet())) {
+                Entry entry = stored.getValue();
+                String corrected = restoreEscapedUrl(entry);
+                if (corrected != null && stored.getKey().equals(entry.id) && !entries.containsKey(corrected)) {
+                    entries.remove(stored.getKey());
+                    entry.id = corrected;
+                    entries.put(corrected, entry);
+                }
+            }
             if (removalRecords == null) {
                 removalRecords = new ArrayList<>();
             }

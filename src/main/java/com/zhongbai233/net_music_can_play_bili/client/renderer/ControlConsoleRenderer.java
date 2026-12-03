@@ -461,7 +461,7 @@ public final class ControlConsoleRenderer
                     .playbackSessionId().orElse(null);
             var aiSnapshot = ClientAiSubtitleRegistry.snapshot(sourcePos, sessionId);
             return new SourceSnapshot(turntable.isPlaying(),
-                    BiliVideoStreamResolver.selectionOrNull(turntable.getRawUrl()) != null,
+                    BiliVideoStreamResolver.hasVideo(turntable.getRawUrl()),
                     turntable.getClientLyricRecord(), aiSnapshot.ready() ? aiSnapshot.lyricRecord() : null,
                     lyricTick, lyricVisualTick, LiveSubtitleMetadata.EMPTY);
         }
@@ -949,7 +949,7 @@ public final class ControlConsoleRenderer
         if (!requested || minecraft.level == null
                 || !(minecraft.level.getBlockEntity(source) instanceof ModernTurntableBlockEntity turntable)
                 || !turntable.isPlaying()
-                || BiliVideoStreamResolver.selectionOrNull(turntable.getRawUrl()) == null) {
+                || !BiliVideoStreamResolver.hasVideo(turntable.getRawUrl())) {
             ClientAiSubtitleRegistry.release(consolePos);
             return;
         }

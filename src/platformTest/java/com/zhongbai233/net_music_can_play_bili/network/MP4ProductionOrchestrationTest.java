@@ -63,7 +63,7 @@ class MP4ProductionOrchestrationTest {
     private MockedStatic<PacketDistributor> packets;
     private MockedStatic<MP4DeviceLocationIndex> locations;
     private MockedStatic<BiliWhitelistManager> whitelist;
-    private MP4PlaybackSourceSessionRegistry<MP4PlaybackSyncManager.Session> sessions;
+    private MP4PlaybackSourceSessionRegistry<MP4PlaybackSession> sessions;
 
     @BeforeAll static void bootstrap() { PlatformBootstrap.initialize(); }
 
@@ -189,7 +189,6 @@ class MP4ProductionOrchestrationTest {
         assertTrue(sessions.isEmpty());
         assertTrue(MP4PlaybackSyncManager.mayCompletePlayback(DEVICE));
         assertEquals(MP4DeviceStateStore.DeviceEntry.EMPTY, MP4DeviceStateStore.get(DEVICE));
-        whitelist.verify(() -> BiliWhitelistManager.serverClosing(server));
         clearEffects();
         resolutions.getFirst().complete(new ItemMusicCD.SongInfo(url(1), "next", 120, false));
         drainServerTasks();
@@ -197,6 +196,49 @@ class MP4ProductionOrchestrationTest {
         assertTrue(effects.isEmpty());
         verifyNoInteractions(saved);
         packets.verifyNoInteractions();
+    }
+
+    @Test void removingAnEarlierDiscPreservesTransportAndWritesTheRemappedIndexBeforeBroadcast() throws Exception {
+        var original = seedSession(120, 2).withElapsedAtNanos(2700, MonotonicMediaClock.nowNanos(), 1000);
+        sessions.replace(DEVICE, original);
+        replaceRealQueue(List.of(PlatformBootstrap.disc(url(1), "一", 60), PlatformBootstrap.disc(url(2), "二", 120)));
+        clearEffects();
+        MP4PlaybackSyncManager.reconcileQueueChange(actor, DEVICE, MP4Item.readQueue(stack), 0);
+
+        var active = sessions.get(DEVICE);
+        assertEquals(1, active.queueIndex());
+        assertEquals(original.playbackSessionId(), active.playbackSessionId());
+        assertEquals(original.track().playUrl(), active.track().playUrl());
+        assertSame(original.playbackClock(), active.playbackClock());
+        var progress = saved.get(DEVICE).orElseThrow();
+        var device = saved.device(DEVICE).orElseThrow();
+        assertEquals(1, progress.queueIndex());
+        assertEquals(1, device.state().selectedQueueIndex());
+        assertTrue(progress.elapsedMillis() >= 2700);
+        assertEquals(progress.elapsedMillis(), device.elapsedMillis());
+        assertEquals(progress.elapsedMillis(), sent.getLast().elapsedMillis());
+        assertEquals(1, sent.getLast().queueIndex());
+        assertEquals(List.of("device:1", "progress:1", "broadcast"), effects);
+    }
+
+    @Test void removingCurrentLastDiscSelectsThePreviousDiscForSaveAndStopPacket() throws Exception {
+        seedSession(120, 2);
+        replaceRealQueue(List.of(PlatformBootstrap.disc(url(0), "零", 60), PlatformBootstrap.disc(url(1), "一", 90)));
+        clearEffects();
+        MP4PlaybackSyncManager.reconcileQueueChange(actor, DEVICE, MP4Item.readQueue(stack), 2);
+
+        assertNull(sessions.get(DEVICE));
+        var stopped = saved.get(DEVICE).orElseThrow();
+        var device = saved.device(DEVICE).orElseThrow();
+        assertFalse(stopped.playing());
+        assertEquals(1, stopped.queueIndex());
+        assertEquals(0, stopped.elapsedMillis());
+        assertEquals(90, stopped.durationSeconds());
+        assertEquals(1, device.state().selectedQueueIndex());
+        assertTrue(device.playbackSessionId().isEmpty());
+        assertFalse(sent.getLast().playing());
+        assertEquals(1, sent.getLast().queueIndex());
+        assertEquals(List.of("device:1", "progress:1", "broadcast"), effects);
     }
 
     @Test void realControlRejectsDeviceAbsentFromInventory() {
@@ -365,7 +407,7 @@ class MP4ProductionOrchestrationTest {
         assertNotNull(selected);
         assertNotEquals(old.sessionId(), selected.sessionId());
         assertEquals(2, selected.queueIndex());
-        assertEquals(url(2), selected.rawUrl());
+        assertEquals(url(2), selected.track().rawUrl());
         assertEquals(DEVICE, selected.sourceId());
         assertTrue(MP4DeviceStateStore.get(DEVICE).state().playing());
         assertEquals(2, MP4DeviceStateStore.get(DEVICE).state().selectedQueueIndex());
@@ -412,7 +454,7 @@ class MP4ProductionOrchestrationTest {
         packets.verifyNoInteractions();
         completeSelected(1, 1);
         assertEquals(1, sessions.get(DEVICE).queueIndex());
-        assertEquals(url(1), sessions.get(DEVICE).rawUrl());
+        assertEquals(url(1), sessions.get(DEVICE).track().rawUrl());
         assertEquals(1, MP4DeviceStateStore.get(DEVICE).state().selectedQueueIndex());
         assertEquals(1, sent.size());
         assertEquals(1, sent.getFirst().queueIndex());
@@ -447,7 +489,7 @@ class MP4ProductionOrchestrationTest {
         verifyNoInteractions(saved); packets.verifyNoInteractions();
         completeSelected(0, 9);
         var current = sessions.get(DEVICE); assertNotNull(current);
-        assertEquals(9, current.queueIndex()); assertEquals(url(9), current.rawUrl());
+        assertEquals(9, current.queueIndex()); assertEquals(url(9), current.track().rawUrl());
         assertNotEquals(old.sessionId(), current.sessionId());
         assertFalse(PadPlaybackControlPacket.hasPending(DEVICE));
         assertEquals(current.sessionId(), saved.device(DEVICE).orElseThrow().sessionId());
@@ -502,10 +544,10 @@ class MP4ProductionOrchestrationTest {
         clock.when(MonotonicMediaClock::nowTick).thenReturn(1500L);
         clock.when(MonotonicMediaClock::nowNanos).thenReturn(75_000_000_000L);
         whitelist.when(BiliWhitelistManager::enabled).thenReturn(true);
-        whitelist.when(() -> BiliWhitelistManager.canonicalResource(initial.rawUrl()))
+        whitelist.when(() -> BiliWhitelistManager.canonicalResource(initial.track().rawUrl()))
                 .thenReturn(Optional.of(new BiliWhitelistManager.CanonicalResource("video", "BV1xx411c7mD")));
-        whitelist.when(() -> BiliWhitelistManager.isAllowed(server, initial.rawUrl())).thenReturn(true);
-        whitelist.when(() -> BiliWhitelistManager.denialMessage(eq(actor), eq(initial.rawUrl()), anyString()))
+        whitelist.when(() -> BiliWhitelistManager.isAllowed(server, initial.track().rawUrl())).thenReturn(true);
+        whitelist.when(() -> BiliWhitelistManager.denialMessage(eq(actor), eq(initial.track().rawUrl()), anyString()))
                 .thenReturn(net.minecraft.network.chat.Component.literal("controlled denial"));
 
         tick();
@@ -514,7 +556,7 @@ class MP4ProductionOrchestrationTest {
         assertTrue(sent.getLast().playing());
 
         clearEffects();
-        whitelist.when(() -> BiliWhitelistManager.isAllowed(server, initial.rawUrl())).thenReturn(false);
+        whitelist.when(() -> BiliWhitelistManager.isAllowed(server, initial.track().rawUrl())).thenReturn(false);
         clock.when(MonotonicMediaClock::nowTick).thenReturn(1800L);
         clock.when(MonotonicMediaClock::nowNanos).thenReturn(90_000_000_000L);
         tick();
@@ -605,14 +647,15 @@ class MP4ProductionOrchestrationTest {
                 new MP4DeviceLocationIndex.ResolvedLocation(carrier, ClientMediaSyncPayload.SOURCE_ITEM,
                         17, BlockPos.ZERO, -1, OWNER)));
     }
-    private MP4PlaybackSyncManager.Session seedSession(int duration) {
+    private MP4PlaybackSession seedSession(int duration) {
         return seedSession(duration, 0);
     }
-    private MP4PlaybackSyncManager.Session seedSession(int duration, int index) {
-        var session = new MP4PlaybackSyncManager.Session(Level.OVERWORLD, OWNER, DEVICE,
-                ClientMediaSyncPayload.SOURCE_ITEM, 17, BlockPos.ZERO, -1, index,
-                "https://media.invalid/transport", url(index), "track", duration, 650,
-                PlaybackSessionId.of("production-session"), 0, 1000, 1000, MonotonicMediaClock.running(0L, 0L));
+    private MP4PlaybackSession seedSession(int duration, int index) {
+        var location = new MP4PlaybackSession.Location(Level.OVERWORLD, OWNER,
+                ClientMediaSyncPayload.SOURCE_ITEM, 17, BlockPos.ZERO, -1);
+        var track = new ServerMediaPlayback.ResolvedTrack(url(index), "https://media.invalid/transport", "track", duration);
+        var session = new MP4PlaybackSession(DEVICE, location, index, track, 650,
+                PlaybackSessionId.of("production-session"), 1000, 1000, MonotonicMediaClock.running(0L, 0L));
         sessions.replace(DEVICE, session);
         return session;
     }
@@ -628,8 +671,8 @@ class MP4ProductionOrchestrationTest {
                 s.queueScrollOffset(), 650, repeat, s.playlistOpen(), s.lyricsEnabled(), s.subtitleMode(),
                 s.subtitleAiEnabled(), 0, s.rotationHintShown());
     }
-    private static MP4PlaybackEndPacket terminal(MP4PlaybackSyncManager.Session session, PlaybackEndReason reason) {
-        return new MP4PlaybackEndPacket(DEVICE, session.sessionId(), PlaybackSync.parseTerminalToken(session.playUrl()), reason);
+    private static MP4PlaybackEndPacket terminal(MP4PlaybackSession session, PlaybackEndReason reason) {
+        return new MP4PlaybackEndPacket(DEVICE, session.sessionId(), PlaybackSync.parseTerminalToken(session.track().playUrl()), reason);
     }
     private void clearEffects() { effects.clear(); sent.clear(); timelines.clear(); clearInvocations(saved, actor); packets.clearInvocations(); }
     private void drainServerTasks() { while (!serverTasks.isEmpty()) serverTasks.removeFirst().run(); }

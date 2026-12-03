@@ -38,13 +38,13 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class LyricProjectorRenderer
         implements BlockEntityRenderer<LyricProjectorBlockEntity, LyricProjectorRenderer.State> {
-    private static final float TEXT_SCALE = 0.025F;
+    static final float TEXT_SCALE = 0.025F;
     private static final float TRANSLATED_LINE_OFFSET = 12.0F;
     private static final long SCROLL_DURATION_MS = 500;
     private static final ProjectorRenderProperties.LyricScroll SCROLL_PROPERTIES =
             ProjectorRenderProperties.lyricScroll();
     private static final float SCROLL_MAX_INTERPOLATION_LAG = 0.18F;
-    private static final float LINE_STEP = 14.0F;
+    static final float LINE_STEP = 14.0F;
     private static final int VISIBLE_LINES_ABOVE = 2;
     private static final int VISIBLE_LINES_BELOW = 2;
     private static final ProjectorRenderProperties.LyricBounds RENDER_BOUNDS =
@@ -70,6 +70,9 @@ public class LyricProjectorRenderer
 
         state.currentLine = Component.empty();
         state.translatedLine = null;
+        state.scrollPastLines = List.of();
+        state.scrollFutureLines = List.of();
+        state.scrollProgress = 1;
         state.currentLyricColor = ConfigEvent.PLAYER_ORIGINAL_COLOR;
         state.transLyricColor = ConfigEvent.PLAYER_TRANSLATED_COLOR;
         state.visible = false;
@@ -92,17 +95,14 @@ public class LyricProjectorRenderer
             return;
         }
 
-        // 从连接的现代唱片机获取歌词
+        ClientLinkRegistry.linkSubtitleProjector(state.projectorPos, state.linkedPos);
         var level = projector.getLevel();
-        if (!(level.getBlockEntity(state.linkedPos) instanceof ModernTurntableBlockEntity turntable)) {
+        if (!level.hasChunkAt(state.linkedPos)
+                || !(level.getBlockEntity(state.linkedPos) instanceof ModernTurntableBlockEntity turntable)) {
             ClientAiSubtitleRegistry.release(state.projectorPos);
-            ClientLinkRegistry.unlink(projector.getBlockPos());
-            projector.unlink();
             syncActivatedState(projector, false);
             return;
         }
-
-        ClientLinkRegistry.linkSubtitleProjector(projector.getBlockPos(), state.linkedPos);
 
         if (!turntable.isPlaying()) {
             ClientAiSubtitleRegistry.release(state.projectorPos);
@@ -249,12 +249,28 @@ public class LyricProjectorRenderer
         boolean hasTranslated = state.translatedLine != null
                 && !state.translatedLine.getString().isBlank();
 
-        renderFace(state, poseStack, collector, cameraState, false, hasCurrent, hasTranslated);
-        renderFace(state, poseStack, collector, cameraState, true, hasCurrent, hasTranslated);
+        List<LyricFrameLayout.Row> frameRows = null;
+        if (state.frameAspect > 0) {
+            float height = ProjectionFrame.BASE_HEIGHT * Math.abs(state.projectionScale);
+            float width = height * state.frameAspect;
+            if (state.projectionMode >= 1 && state.projectorPos != null) {
+                var lyrics = new ArrayList<Component>();
+                if (state.scrollPastLines != null) state.scrollPastLines.forEach(line -> lyrics.add(Component.literal(line)));
+                int current = lyrics.size();
+                lyrics.add(state.currentLine);
+                if (state.scrollFutureLines != null) state.scrollFutureLines.forEach(line -> lyrics.add(Component.literal(line)));
+                frameRows = LyricFrameLayout.scrolling(font, width, height, lyrics, current, state.scrollProgress, state.currentLyricColor);
+            } else {
+                frameRows = LyricFrameLayout.subtitles(font, width, height, state.currentLine, state.currentLyricColor,
+                        state.translatedLine, state.transLyricColor);
+            }
+        }
+        renderFace(state, poseStack, collector, false, hasCurrent, hasTranslated, frameRows);
+        renderFace(state, poseStack, collector, true, hasCurrent, hasTranslated, frameRows);
     }
 
     private void renderFace(State state, PoseStack poseStack, SubmitNodeCollector collector,
-            CameraRenderState cameraState, boolean backFace, boolean hasCurrent, boolean hasTranslated) {
+            boolean backFace, boolean hasCurrent, boolean hasTranslated, List<LyricFrameLayout.Row> frameRows) {
         poseStack.pushPose();
 
         float yaw = state.projectionYaw;
@@ -271,16 +287,24 @@ public class LyricProjectorRenderer
             poseStack.mulPose(Axis.YP.rotationDegrees(180.0F));
         }
 
-        float textScale = TEXT_SCALE * Math.abs(scale);
-        if (state.frameAspect > 0) {
-            float height = ProjectionFrame.BASE_HEIGHT * Math.abs(scale);
-            textScale = height / frameTextHeight(mode);
+        if (frameRows != null) {
+            poseStack.scale(-1, -1, -1);
+            int background = ((int) (Minecraft.getInstance().options.getBackgroundOpacity(0.25F) * 255)) << 24;
+            for (var row : frameRows) {
+                poseStack.pushPose();
+                poseStack.translate(0, row.top(), 0);
+                poseStack.scale(row.scale(), row.scale(), 1);
+                collector.submitText(poseStack, -font.width(row.text()) / 2f, 0, row.text(), false, Font.DisplayMode.NORMAL,
+                        RenderVertexUtils.FULL_BRIGHT, row.color(), background, 0);
+                poseStack.popPose();
+            }
+            poseStack.popPose();
+            return;
         }
+        float textScale = TEXT_SCALE * Math.abs(scale);
         poseStack.scale(-textScale, -textScale, -textScale);
-
-        // 让配置锚点落在字幕区中央。滚动模式保持中心行固定，换行不会带动镜头抖动。
         float centerY = font.lineHeight * 0.5F;
-        float translationY = state.frameAspect > 0 ? TRANSLATED_LINE_OFFSET : -TRANSLATED_LINE_OFFSET;
+        float translationY = -TRANSLATED_LINE_OFFSET;
         if (mode < 1 && hasTranslated) {
             centerY += hasCurrent ? translationY * 0.5F : translationY;
         }
@@ -342,7 +366,7 @@ public class LyricProjectorRenderer
         }
     }
 
-    private static int lerpColor(int a, int b, float t) {
+    static int lerpColor(int a, int b, float t) {
         int aa = (int) ((a >>> 24) + ((b >>> 24) - (a >>> 24)) * t);
         int ar = (int) (((a >> 16) & 0xFF) + (((b >> 16) & 0xFF) - ((a >> 16) & 0xFF)) * t);
         int ag = (int) (((a >> 8) & 0xFF) + (((b >> 8) & 0xFF) - ((a >> 8) & 0xFF)) * t);
@@ -381,10 +405,6 @@ public class LyricProjectorRenderer
     private void submitCenteredText(MutableComponent text, float y, int color, float textScale,
             State state, PoseStack poseStack, SubmitNodeCollector collector) {
         poseStack.pushPose();
-        if (state.frameAspect > 0) {
-            float maxWidth = frameTextHeight(state.projectionMode) * state.frameAspect;
-            textScale = Math.min(textScale, maxWidth / Math.max(1, font.width(text)));
-        }
         poseStack.scale(textScale, textScale, 1.0F);
         FormattedCharSequence visual = text.getVisualOrderText();
         float x = -font.width(text) / 2.0F;
@@ -392,12 +412,6 @@ public class LyricProjectorRenderer
         collector.submitText(poseStack, x, y / textScale, visual, false, Font.DisplayMode.NORMAL,
                 RenderVertexUtils.FULL_BRIGHT, color, bgColor, 0);
         poseStack.popPose();
-    }
-
-    /** 滚动窗口为最后一行移动预留一行距离，静态模式始终为原文和译文预留两行。 */
-    private float frameTextHeight(int mode) {
-        return mode >= 1 ? (VISIBLE_LINES_ABOVE + VISIBLE_LINES_BELOW + 2) * LINE_STEP + font.lineHeight
-                : TRANSLATED_LINE_OFFSET + font.lineHeight;
     }
 
     private static String currentLine(Int2ObjectSortedMap<String> lyrics) {

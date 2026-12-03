@@ -1,5 +1,12 @@
 package com.zhongbai233.net_music_can_play_bili;
 
+import com.zhongbai233.net_music_can_play_bili.link.AudioLinkIndex;
+import com.zhongbai233.net_music_can_play_bili.network.PadDeviceHolderTracker;
+import com.zhongbai233.net_music_can_play_bili.server.BiliWhitelistManager;
+import com.zhongbai233.net_music_can_play_bili.server.ControlConsoleConsumerLeaseRegistry;
+import com.zhongbai233.net_music_can_play_bili.server.ControlConsoleEditLeaseRegistry;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import com.github.tartaricacid.netmusic.api.resolver.MusicPlayResolverManager;
 import com.mojang.logging.LogUtils;
 import com.zhongbai233.net_music_can_play_bili.bili.BiliAudioResolver;
@@ -53,6 +60,13 @@ public class NetMusicCanPlayBili {
         NeoForge.EVENT_BUS.addListener(AreaAudioListenerSync::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(AreaAudioListenerSync::onServerTick);
         NeoForge.EVENT_BUS.addListener(AreaAudioListenerSync::onServerStopping);
+        NeoForge.EVENT_BUS.addListener(EventPriority.HIGH, BiliWhitelistManager::onServerStopping);
+        NeoForge.EVENT_BUS.addListener(PadDeviceHolderTracker::onServerStopping);
+        NeoForge.EVENT_BUS.addListener(ServerStoppingEvent.class, event -> AudioLinkIndex.clear());
+        NeoForge.EVENT_BUS.addListener(ServerStoppingEvent.class, event -> {
+            ControlConsoleEditLeaseRegistry.clear();
+            ControlConsoleConsumerLeaseRegistry.clear();
+        });
         NeoForge.EVENT_BUS.addListener(SpeakerDeploymentService::login);
         NeoForge.EVENT_BUS.addListener(ProjectorPlacementPacket::tick);
         NeoForge.EVENT_BUS.addListener(ProjectorPlacementPacket::mountingInteraction);

@@ -27,6 +27,20 @@ class WhitelistLegacyJsonProductionTest {
         assertEquals(2,BiliWhitelistManager.removalRecordCount(f.server));assertEquals("new",BiliWhitelistManager.removalRecordPage(f.server,0,1).getFirst().note);
         assertEquals("old",BiliWhitelistManager.removalRecordPage(f.server,1,1).getFirst().note);
     }
+    @Test void signedUrlKeepsItsEscapedSeparatorsAcrossReload() throws Exception {
+        String raw = "https://cdn.test/a%2Fb?sig=a%26b";
+        String legacy = "url:https://cdn.test/a/b?sig=a&b";
+        write("{\"schemaVersion\":2,\"entries\":{\"" + legacy + "\":{\"id\":\"" + legacy
+                + "\",\"type\":\"url\",\"originalInput\":\"" + raw + "\"}}}");
+        assertEquals("url:" + raw, BiliWhitelistManager.entries(f.server).getFirst().id);
+        String longUrl = "https://cdn.test/movie?signature=" + "a".repeat(2200);
+        assertEquals(BiliWhitelistManager.AddResult.Status.ADDED, BiliWhitelistManager.add(f.server, longUrl, f.actor).status());
+        f.reload();
+        assertTrue(BiliWhitelistManager.isAllowedCanonical(f.server, "url:" + longUrl));
+        assertTrue(BiliWhitelistManager.isAllowedCanonical(f.server, "url:" + raw));
+        assertFalse(BiliWhitelistManager.isAllowedCanonical(f.server, legacy));
+    }
+
     @Test void completelyNullLegacyCollectionsLoadAsEmptyAndAcceptNewEntry()throws Exception{
         write("{\"schemaVersion\":1,\"entries\":null,\"removalRecords\":null}");assertEquals(0,BiliWhitelistManager.entryCount(f.server));
         assertEquals(BiliWhitelistManager.AddResult.Status.ADDED,BiliWhitelistManager.add(f.server,"https://new.test/a",f.actor).status());

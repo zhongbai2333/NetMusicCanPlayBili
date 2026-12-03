@@ -11,7 +11,6 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 /** 服务端对白名单审核操作的明确回执，供界面结束等待、清稿、重试或返回列表。 */
 public record WhitelistReviewMutationResultPacket(Mutation mutation, Status status,
         String targetId, String message, long requestId) implements CustomPacketPayload {
-    private static final int MAX_TARGET_LENGTH = 512;
     private static final int MAX_MESSAGE_LENGTH = 256;
     public static final Type<WhitelistReviewMutationResultPacket> TYPE = new Type<>(
             NetworkPayloadIds.id("whitelist_review_mutation_result"));
@@ -23,7 +22,7 @@ public record WhitelistReviewMutationResultPacket(Mutation mutation, Status stat
                     return new WhitelistReviewMutationResultPacket(
                             Mutation.byId(buffer.readVarInt()),
                             Status.byId(buffer.readVarInt()),
-                            buffer.readUtf(MAX_TARGET_LENGTH),
+                            WhitelistReviewPacket.resourceField(buffer.readUtf(WhitelistReviewPacket.MAX_RESOURCE_LENGTH)),
                             buffer.readUtf(MAX_MESSAGE_LENGTH),
                             readRequestId(buffer));
                 }
@@ -32,7 +31,7 @@ public record WhitelistReviewMutationResultPacket(Mutation mutation, Status stat
                 public void encode(RegistryFriendlyByteBuf buffer, WhitelistReviewMutationResultPacket packet) {
                     buffer.writeVarInt(packet.mutation().ordinal());
                     buffer.writeVarInt(packet.status().ordinal());
-                    buffer.writeUtf(bounded(packet.targetId(), MAX_TARGET_LENGTH), MAX_TARGET_LENGTH);
+                    buffer.writeUtf(WhitelistReviewPacket.resourceField(packet.targetId()), WhitelistReviewPacket.MAX_RESOURCE_LENGTH);
                     buffer.writeUtf(bounded(packet.message(), MAX_MESSAGE_LENGTH), MAX_MESSAGE_LENGTH);
                     buffer.writeVarLong(Math.max(0L, packet.requestId()));
                 }

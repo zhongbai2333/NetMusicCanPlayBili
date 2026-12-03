@@ -1,5 +1,10 @@
 package com.zhongbai233.net_music_can_play_bili.network;
 
+import net.minecraft.network.protocol.PacketFlow;
+import net.neoforged.fml.ModList;
+import net.neoforged.neoforge.network.negotiation.NegotiableNetworkComponent;
+import net.neoforged.neoforge.network.negotiation.NetworkComponentNegotiator;
+import java.util.Optional;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 
@@ -25,7 +30,7 @@ import static org.mockito.Mockito.*;
  * this proves the application's registration seam, never loader transformation or Netty transport. */
 class PlatformFunctionalClosureNetworkRegistrationTest {
     private record Expected(String direction, Class<? extends CustomPacketPayload> packetClass, String wireId) {}
-    // 协议 10 的完整清单，新增或变更消息时一并审查两端兼容性。
+    // 协议 17 的完整清单，新增或变更消息时一并审查两端兼容性。
     private static final List<Expected> EXPECTED = List.of(
             new Expected("playToServer", MP4PlaybackEndPacket.class, "ncpb:mp4_playback_end"),
             new Expected("playToServer", ModernTurntableControlPacket.class, "ncpb:modern_turntable_control"),
@@ -98,14 +103,29 @@ class PlatformFunctionalClosureNetworkRegistrationTest {
         }
     }
 
-    @Test void productionRegisterUsesProtocolFifteenAndOnlyExpectedUnidirectionalPayloads() throws Exception {
+    @Test void whitelistChannelRejectsProtocolSixteenDuringNeoForgeNegotiation() {
+        var id = WhitelistReviewPacket.TYPE.id();
+        var direction = Optional.of(PacketFlow.CLIENTBOUND);
+        var legacy = List.of(new NegotiableNetworkComponent(id, "16", direction, false));
+        var current = List.of(new NegotiableNetworkComponent(id, "17", direction, false));
+        try (var mods = mockStatic(ModList.class)) {
+            mods.when(ModList::get).thenReturn(mock(ModList.class));
+            assertTrue(NetworkComponentNegotiator.negotiate(current, current).success());
+            var oldClient = NetworkComponentNegotiator.negotiate(current, legacy);
+            assertFalse(oldClient.success());
+            assertTrue(oldClient.failureReasons().containsKey(id));
+            assertFalse(NetworkComponentNegotiator.negotiate(legacy, current).success());
+        }
+    }
+
+    @Test void productionRegisterUsesProtocolSeventeenAndOnlyExpectedUnidirectionalPayloads() throws Exception {
         var event = mock(RegisterPayloadHandlersEvent.class);
         var registrar = mock(PayloadRegistrar.class);
         var networkRegistrar = mock(PayloadRegistrar.class);
         when(registrar.executesOn(net.neoforged.neoforge.network.registration.HandlerThread.NETWORK)).thenReturn(networkRegistrar);
-        when(event.registrar("16")).thenReturn(registrar);
+        when(event.registrar("17")).thenReturn(registrar);
         ModernTurntableNetwork.register(event);
-        verify(event).registrar("16");
+        verify(event).registrar("17");
         verifyNoMoreInteractions(event);
         verify(registrar, times(1)).executesOn(net.neoforged.neoforge.network.registration.HandlerThread.NETWORK);
         var networkCalls = List.copyOf(mockingDetails(networkRegistrar).getInvocations());
@@ -130,7 +150,7 @@ class PlatformFunctionalClosureNetworkRegistrationTest {
             assertNotNull(actual.getArgument(2));
             assertTrue(ids.add(((CustomPacketPayload.Type<?>) type).id().toString()), "duplicate registered identifier");
             assertEquals(expected.wireId(), ((CustomPacketPayload.Type<?>) type).id().toString(),
-                    expected.packetClass().getSimpleName() + " protocol-10 wire identifier");
+                    expected.packetClass().getSimpleName() + " wire identifier");
         }
         assertEquals(expectedTypes, byType.keySet(), "unexpected or missing registered payload");
     }

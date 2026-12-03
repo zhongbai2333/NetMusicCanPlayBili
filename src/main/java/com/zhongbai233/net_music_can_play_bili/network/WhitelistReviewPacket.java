@@ -23,6 +23,12 @@ public record WhitelistReviewPacket(List<Entry> entries, List<RemovalRecord> rem
     public static final int ENTRY_PAGE_SIZE = 64;
     public static final int REMOVAL_PAGE_SIZE = 32;
     private static final int MAX_FIELD_LENGTH = 512;
+    static final int MAX_RESOURCE_LENGTH = BiliWhitelistManager.MAX_REVIEW_RESOURCE_LENGTH;
+
+    static String resourceField(String value) {
+        String id = safe(value);
+        return bounded(id, BiliWhitelistManager.reviewResourceLimit(id));
+    }
     private static final int MAX_COMMENTS_PER_ENTRY = 2;
     private static final int MAX_COMMENT_LENGTH = 256;
 
@@ -51,7 +57,7 @@ public record WhitelistReviewPacket(List<Entry> entries, List<RemovalRecord> rem
             List<Entry> entries = new ArrayList<>(count);
             for (int i = 0; i < count; i++) {
                 String type = buffer.readUtf(32);
-                String id = buffer.readUtf(MAX_FIELD_LENGTH);
+                String id = resourceField(buffer.readUtf(MAX_RESOURCE_LENGTH));
                 String addedAt = buffer.readUtf(128);
                 String addedByName = buffer.readUtf(128);
                 String addedByUuid = buffer.readUtf(64);
@@ -97,7 +103,7 @@ public record WhitelistReviewPacket(List<Entry> entries, List<RemovalRecord> rem
             for (int i = 0; i < count; i++) {
                 Entry entry = safeEntries.get(i);
                 buffer.writeUtf(bounded(entry.type(), 32), 32);
-                buffer.writeUtf(safe(entry.id()), MAX_FIELD_LENGTH);
+                buffer.writeUtf(resourceField(entry.id()), MAX_RESOURCE_LENGTH);
                 buffer.writeUtf(bounded(entry.addedAt(), 128), 128);
                 buffer.writeUtf(bounded(entry.addedByName(), 128), 128);
                 buffer.writeUtf(bounded(entry.addedByUuid(), 64), 64);
@@ -135,7 +141,7 @@ public record WhitelistReviewPacket(List<Entry> entries, List<RemovalRecord> rem
 
     private static Entry readEntry(RegistryFriendlyByteBuf buffer) {
         String type = buffer.readUtf(32);
-        String id = buffer.readUtf(MAX_FIELD_LENGTH);
+        String id = resourceField(buffer.readUtf(MAX_RESOURCE_LENGTH));
         String addedAt = buffer.readUtf(128);
         String addedByName = buffer.readUtf(128);
         String addedByUuid = buffer.readUtf(64);
@@ -152,7 +158,7 @@ public record WhitelistReviewPacket(List<Entry> entries, List<RemovalRecord> rem
     private static void writeEntry(RegistryFriendlyByteBuf buffer, Entry entry) {
         Entry safeEntry = entry == null ? new Entry("", "", "", "", "", "", List.of()) : entry;
         buffer.writeUtf(bounded(safeEntry.type(), 32), 32);
-        buffer.writeUtf(bounded(safeEntry.id(), MAX_FIELD_LENGTH), MAX_FIELD_LENGTH);
+        buffer.writeUtf(resourceField(safeEntry.id()), MAX_RESOURCE_LENGTH);
         buffer.writeUtf(bounded(safeEntry.addedAt(), 128), 128);
         buffer.writeUtf(bounded(safeEntry.addedByName(), 128), 128);
         buffer.writeUtf(bounded(safeEntry.addedByUuid(), 64), 64);
@@ -236,7 +242,7 @@ public record WhitelistReviewPacket(List<Entry> entries, List<RemovalRecord> rem
     }
 
     private static Entry packetEntry(BiliWhitelistManager.Entry entry, List<Comment> comments) {
-        return new Entry(bounded(entry.type, 32), bounded(entry.id, MAX_FIELD_LENGTH),
+        return new Entry(bounded(entry.type, 32), resourceField(entry.id),
                 bounded(entry.addedAt, 128), bounded(entry.addedByName, 128), bounded(entry.addedByUuid, 64),
                 bounded(entry.originalInput, MAX_FIELD_LENGTH), List.copyOf(comments));
     }

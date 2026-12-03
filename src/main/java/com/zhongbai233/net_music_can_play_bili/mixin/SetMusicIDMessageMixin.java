@@ -3,7 +3,9 @@ package com.zhongbai233.net_music_can_play_bili.mixin;
 import com.github.tartaricacid.netmusic.item.ItemMusicCD;
 import com.github.tartaricacid.netmusic.network.message.SetMusicIDMessage;
 import com.zhongbai233.net_music_can_play_bili.bili.BiliSongInfoSanitizer;
+import com.zhongbai233.net_music_can_play_bili.media.direct.DirectMediaLink;
 import com.zhongbai233.net_music_can_play_bili.server.BiliWhitelistManager;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 import org.spongepowered.asm.mixin.Mixin;
@@ -33,6 +35,15 @@ public abstract class SetMusicIDMessageMixin {
         long requestTicket = requester == null ? 0L : NCPB_REQUESTS.begin(requester.getUUID());
         ItemMusicCD.SongInfo song = message.song();
         String songUrl = song == null ? null : song.songUrl;
+        var direct = DirectMediaLink.recordingCandidate(songUrl);
+        if (direct != null && !"music.163.com".equalsIgnoreCase(direct.getHost()) && !DirectMediaLink.fitsInputLimit(direct)) {
+            if (requester != null) {
+                requester.sendSystemMessage(Component.translatable("gui.net_music_can_play_bili.direct.too_long",
+                        DirectMediaLink.MAX_INPUT_LENGTH));
+            }
+            ci.cancel();
+            return;
+        }
         ItemMusicCD.SongInfo normalized = BiliSongInfoSanitizer.sanitize(song);
         if (normalized != song) {
             SetMusicIDMessage.handle(new SetMusicIDMessage(Objects.requireNonNull(normalized)), context);

@@ -28,26 +28,26 @@ import java.util.UUID;
 final class MP4PlaybackAudienceBroadcaster {
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    private final MP4PlaybackSourceSessionRegistry<MP4PlaybackSyncManager.Session> sessions;
+    private final MP4PlaybackSourceSessionRegistry<MP4PlaybackSession> sessions;
     private final double syncRange;
 
     MP4PlaybackAudienceBroadcaster(
-            MP4PlaybackSourceSessionRegistry<MP4PlaybackSyncManager.Session> sessions,
+            MP4PlaybackSourceSessionRegistry<MP4PlaybackSession> sessions,
             double syncRange) {
         this.sessions = Objects.requireNonNull(sessions, "sessions");
         this.syncRange = Math.max(0.0D, syncRange);
     }
 
-    void broadcastAuthorized(ServerLevel level, MP4PlaybackSyncManager.Session session,
+    void broadcastAuthorized(ServerLevel level, MP4PlaybackSession session,
             ServerPlayer owner, long nowNanos) {
         long elapsedMillis = session.elapsedMillisAtNanos(nowNanos);
         MP4PlaybackSourceDiscovery.SourcePosition pos = MP4PlaybackSourceDiscovery.sourcePosition(level, session);
         AreaAudioZone sourceZone = AreaControlAudioCompat.zoneAt(level,
                 BlockPos.containing(pos.x(), pos.y(), pos.z()));
         MP4PlaybackSyncPacket packet = new MP4PlaybackSyncPacket(
-                session.ownerId(), session.sourceId(), session.sourceType(), pos.entityId(), pos.x(), pos.y(), pos.z(),
-                true, session.queueIndex(), session.playUrl(), session.admittedSourceUrl(), session.songName(),
-                session.durationSeconds(), session.volumePerMille(), session.sessionId(),
+                session.location().ownerId(), session.sourceId(), session.location().sourceType(), pos.entityId(), pos.x(), pos.y(), pos.z(),
+                true, session.queueIndex(), session.track().playUrl(), session.admittedSourceUrl(), session.track().songName(),
+                session.track().durationSeconds(), session.volumePerMille(), session.sessionId(),
                 elapsedMillis, false, sourceZone);
         MP4PlaybackSyncPacket headphonePacket = new MP4PlaybackSyncPacket(
                 packet.ownerId(), packet.sourceId(), packet.sourceType(), packet.sourceEntityId(), packet.sourceX(),
@@ -56,16 +56,16 @@ final class MP4PlaybackAudienceBroadcaster {
                 packet.sessionId(), packet.elapsedMillis(), true, AreaAudioZone.unrestricted());
         Set<UUID> headphoneRecipients = sendToHeadphoneListeners(level, session, pos, headphonePacket);
         routePublic(level, session, pos, owner, headphoneRecipients, packet);
-        if (session.sourceType() != ClientMediaSyncPayload.SOURCE_PLAYER) {
+        if (session.location().sourceType() != ClientMediaSyncPayload.SOURCE_PLAYER) {
             LOGGER.trace(
                     "MP4 播放同步下发: owner={} source={} type={} song='{}' session={} elapsed={}ms host={} ownerOnline={} routedToHeadphones={}",
-                    session.ownerId(), session.sourceId(), session.sourceType(), session.songName(),
-                    session.sessionId(), elapsedMillis, safeHost(session.playUrl()),
+                    session.location().ownerId(), session.sourceId(), session.location().sourceType(), session.track().songName(),
+                    session.sessionId(), elapsedMillis, safeHost(session.track().playUrl()),
                     owner != null && owner.level() == level, !headphoneRecipients.isEmpty());
         }
     }
 
-    void broadcastTimeline(ServerLevel level, MP4PlaybackSyncManager.Session session, long nowNanos) {
+    void broadcastTimeline(ServerLevel level, MP4PlaybackSession session, long nowNanos) {
         if (level == null || session == null) {
             return;
         }
@@ -79,18 +79,23 @@ final class MP4PlaybackAudienceBroadcaster {
                 session.sessionId(), elapsedMillis, session.volumePerMille(), true,
                 AreaAudioZone.unrestricted());
         Set<UUID> headphoneRecipients = sendToHeadphoneListeners(level, session, pos, headphonePacket);
-        ServerPlayer owner = level.getServer().getPlayerList().getPlayer(session.ownerId());
+        ServerPlayer owner = level.getServer().getPlayerList().getPlayer(session.location().ownerId());
         routePublic(level, session, pos, owner, headphoneRecipients, packet);
     }
 
-    void broadcastStop(ServerLevel level, MP4PlaybackSyncManager.Session session) {
-        if (level == null || session == null) {
+    void broadcastStop(ServerLevel level, MP4PlaybackSession session) {
+        if (session != null) {
+            broadcastStop(level, session, session.queueIndex());
+        }
+    }
+
+    void broadcastStop(ServerLevel level, MP4PlaybackSession session, int selectedIndex) {
+        if (level == null) {
             return;
         }
         MP4PlaybackSourceDiscovery.SourcePosition pos = MP4PlaybackSourceDiscovery.sourcePosition(level, session);
-        MP4PlaybackSyncPacket stop = MP4PlaybackSyncPacket.stop(session.ownerId(), session.sourceId(),
-                session.queueIndex());
-        ServerPlayer owner = level.getServer().getPlayerList().getPlayer(session.ownerId());
+        MP4PlaybackSyncPacket stop = MP4PlaybackSyncPacket.stop(session.location().ownerId(), session.sourceId(), selectedIndex);
+        ServerPlayer owner = level.getServer().getPlayerList().getPlayer(session.location().ownerId());
         if (owner != null && owner.level() == level) {
             PacketDistributor.sendToPlayer(owner, stop);
         }
@@ -103,7 +108,7 @@ final class MP4PlaybackAudienceBroadcaster {
                 PacketDistributor.sendToPlayer(player, stop);
             }
         }
-        boolean playerSource = session.sourceType() == ClientMediaSyncPayload.SOURCE_PLAYER;
+        boolean playerSource = session.location().sourceType() == ClientMediaSyncPayload.SOURCE_PLAYER;
         if (MediaAudienceRoutingPolicy.shouldBroadcastStopNearby(playerSource, session.sessionId())) {
             PacketDistributor.sendToPlayersNear(level, null, pos.x(), pos.y(), pos.z(), syncRange, stop);
         }
@@ -113,13 +118,12 @@ final class MP4PlaybackAudienceBroadcaster {
         if (actor == null || deviceId == null || !(actor.level() instanceof ServerLevel level)) {
             return;
         }
-        MP4PlaybackSyncManager.Session session = sessions.get(deviceId);
+        MP4PlaybackSession session = sessions.get(deviceId);
         if (session == null) {
             return;
         }
         MP4PlaybackSourceDiscovery.SourcePosition pos = MP4PlaybackSourceDiscovery.sourcePosition(level, session);
-        MP4PlaybackSyncPacket stop = MP4PlaybackSyncPacket.stop(session.ownerId(), session.sourceId(),
-                session.queueIndex());
+        MP4PlaybackSyncPacket stop = MP4PlaybackSyncPacket.stop(session.location().ownerId(), session.sourceId(), session.queueIndex());
         double rangeSquared = syncRange * syncRange;
         for (ServerPlayer player : level.players()) {
             if (player.distanceToSqr(pos.x(), pos.y(), pos.z()) <= rangeSquared
@@ -130,14 +134,14 @@ final class MP4PlaybackAudienceBroadcaster {
     }
 
     MP4PlaybackSyncPacket stopPacketFor(UUID deviceId) {
-        MP4PlaybackSyncManager.Session session = sessions.get(deviceId);
+        MP4PlaybackSession session = sessions.get(deviceId);
         if (session != null) {
-            return MP4PlaybackSyncPacket.stop(session.ownerId(), session.sourceId(), session.queueIndex());
+            return MP4PlaybackSyncPacket.stop(session.location().ownerId(), session.sourceId(), session.queueIndex());
         }
         return MP4PlaybackSyncPacket.stop(deviceId, deviceId, 0);
     }
 
-    private void routePublic(ServerLevel level, MP4PlaybackSyncManager.Session session,
+    private void routePublic(ServerLevel level, MP4PlaybackSession session,
             MP4PlaybackSourceDiscovery.SourcePosition pos, ServerPlayer owner, Set<UUID> headphoneRecipients,
             CustomPacketPayload packet) {
         MediaAudienceRoutingPolicy.PublicRoute route = publicRoute(level, session, owner, headphoneRecipients);
@@ -149,8 +153,8 @@ final class MP4PlaybackAudienceBroadcaster {
     }
 
     private static MediaAudienceRoutingPolicy.PublicRoute publicRoute(ServerLevel level,
-            MP4PlaybackSyncManager.Session session, ServerPlayer owner, Set<UUID> headphoneRecipients) {
-        boolean playerSource = session.sourceType() == ClientMediaSyncPayload.SOURCE_PLAYER;
+            MP4PlaybackSession session, ServerPlayer owner, Set<UUID> headphoneRecipients) {
+        boolean playerSource = session.location().sourceType() == ClientMediaSyncPayload.SOURCE_PLAYER;
         boolean ownerOnline = owner != null && owner.level() == level;
         boolean ownerReceivedHeadphoneRoute = owner != null && headphoneRecipients.contains(owner.getUUID());
         return MediaAudienceRoutingPolicy.publicRoute(playerSource, session.sessionId(),
@@ -158,11 +162,10 @@ final class MP4PlaybackAudienceBroadcaster {
     }
 
     private static Set<UUID> sendToHeadphoneListeners(ServerLevel level,
-            MP4PlaybackSyncManager.Session session, MP4PlaybackSourceDiscovery.SourcePosition pos,
+            MP4PlaybackSession session, MP4PlaybackSourceDiscovery.SourcePosition pos,
             CustomPacketPayload packet) {
         Set<UUID> recipients = new HashSet<>();
-        MP4PlaybackSyncPacket stop = MP4PlaybackSyncPacket.stop(session.ownerId(), session.sourceId(),
-                session.queueIndex());
+        MP4PlaybackSyncPacket stop = MP4PlaybackSyncPacket.stop(session.location().ownerId(), session.sourceId(), session.queueIndex());
         for (UUID playerId : AudioLinkIndex.headphonePlayersForMp4(session.sourceId())) {
             ServerPlayer player = level.getServer().getPlayerList().getPlayer(playerId);
             if (player == null || player.level() != level) {

@@ -31,16 +31,25 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Queue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.UUID;
 
 public class ClientAudioOutputRegistry {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final int MAX_ACTIVE_TURNTABLES = 16;
-    private static final long CLEANUP_TIMEOUT_MILLIS = 2_000L;
+    private static final int CLEANUP_WORKERS = 2;
+    private static final ExecutorService CLEANUP_EXECUTOR = Executors.newFixedThreadPool(
+            CLEANUP_WORKERS, NetMusicThreadFactory.daemon("AudioOutputCleanup"));
     private static final AtomicInteger ANONYMOUS_COUNTER = new AtomicInteger();
     private static final BoundedConcurrentStore<BlockPos, AudioEntry> OUTPUTS = new BoundedConcurrentStore<>(
             MAX_ACTIVE_TURNTABLES);
@@ -1218,11 +1227,12 @@ public class ClientAudioOutputRegistry {
     }
 
     public static void cleanup() {
-        List<Runnable> cleanupTasks = new ArrayList<>();
+        Queue<Runnable> cleanupTasks = new ConcurrentLinkedQueue<>();
         for (AudioEntry entry : OUTPUTS.values()) {
             cleanupTasks.add(entry::cleanup);
         }
         for (SpeakerAudioRelay relay : RELAYS.values()) {
+            relay.retire();
             cleanupTasks.add(relay::cleanup);
         }
         OUTPUTS.clear();
@@ -1241,49 +1251,33 @@ public class ClientAudioOutputRegistry {
         ClientAudioOwnerVolumes.clear();
         MINECART_KEYS.clear();
         ClientAreaAudioZoneRegistry.clear();
-        runCleanupTasks(cleanupTasks);
+        try {
+            submitCleanup(cleanupTasks).get(2, TimeUnit.SECONDS);
+        } catch (TimeoutException timeout) {
+            LOGGER.debug("音频设备仍在后台释放");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException failure) {
+            LOGGER.warn("音频设备清理线程异常退出", failure.getCause());
+        }
     }
 
-    private static void runCleanupTasks(List<Runnable> cleanupTasks) {
-        if (cleanupTasks.isEmpty()) {
-            return;
-        }
-        List<Thread> threads = new ArrayList<>(cleanupTasks.size());
-        for (int i = 0; i < cleanupTasks.size(); i++) {
-            Runnable task = cleanupTasks.get(i);
-            Thread thread = NetMusicThreadFactory.daemonThread("DolbyRegistryCleanup-" + i, () -> {
-                try {
-                    task.run();
-                } catch (Throwable t) {
-                    LOGGER.debug("OpenAL registry cleanup task failed: {}", t.toString());
+    /** 各个世界共享两个工作线程。等待方超时后，这一批仍只处理退出时取得的设备。 */
+    private static CompletableFuture<Void> submitCleanup(Queue<Runnable> tasks) {
+        int workers = Math.min(tasks.size(), CLEANUP_WORKERS);
+        CompletableFuture<?>[] done = new CompletableFuture<?>[workers];
+        for (int i = 0; i < workers; i++) {
+            done[i] = CompletableFuture.runAsync(() -> {
+                for (Runnable task; (task = tasks.poll()) != null;) {
+                    try {
+                        task.run();
+                    } catch (RuntimeException | Error failure) {
+                        LOGGER.warn("释放音频设备失败", failure);
+                    }
                 }
-            });
-            thread.start();
-            threads.add(thread);
+            }, CLEANUP_EXECUTOR);
         }
-
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CLEANUP_TIMEOUT_MILLIS);
-        int unfinished = 0;
-        for (Thread thread : threads) {
-            long remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
-            if (remainingMillis <= 0L) {
-                unfinished++;
-                continue;
-            }
-            try {
-                thread.join(remainingMillis);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                unfinished++;
-                break;
-            }
-            if (thread.isAlive()) {
-                unfinished++;
-            }
-        }
-        if (unfinished > 0) {
-            LOGGER.debug("OpenAL registry cleanup timed out with {} task(s) still running", unfinished);
-        }
+        return CompletableFuture.allOf(done);
     }
 
     private static void hardStopAndCleanup(AudioEntry entry) {

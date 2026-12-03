@@ -1,5 +1,6 @@
 package com.zhongbai233.net_music_can_play_bili.client.audio;
 
+import com.zhongbai233.net_music_can_play_bili.media.direct.DirectMediaLink;
 import com.github.tartaricacid.netmusic.NetMusic;
 import com.github.tartaricacid.netmusic.api.lyric.LyricParser;
 import com.github.tartaricacid.netmusic.api.lyric.LyricRecord;
@@ -80,6 +81,13 @@ public final class ClientMediaPreparer {
     }
 
     private static AudioResolution resolveAudio(String rawUrl, String playUrl, String songName, boolean allowDolby) {
+        DirectMediaLink direct = DirectMediaLink.kind(rawUrl);
+        if (direct == null) direct = DirectMediaLink.kind(playUrl);
+        if (direct != null) {
+            String source = DirectMediaLink.kind(rawUrl) != null ? PlaybackSync.strip(rawUrl) : PlaybackSync.strip(playUrl);
+            return new AudioResolution(PlaybackSync.transferSync(playUrl, source),
+                    direct == DirectMediaLink.SILENT_VIDEO ? AudioPresence.ABSENT : AudioPresence.PRESENT);
+        }
         String storedSelection = storedBiliSelection(rawUrl, playUrl);
         if (storedSelection == null) {
             return new AudioResolution(playUrl, AudioPresence.PRESENT);
@@ -101,6 +109,7 @@ public final class ClientMediaPreparer {
     }
 
     public static LyricRecord buildLyric(String rawUrl, String songName) {
+        if (DirectMediaLink.kind(rawUrl) != null) return null;
         LyricRecord lyricRecord = tryBuildNetEaseLyric(rawUrl, songName);
         return lyricRecord != null ? lyricRecord : BiliSubtitleLyricService.tryBuildLyricRecord(rawUrl, songName);
     }

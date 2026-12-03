@@ -1,10 +1,16 @@
 package com.zhongbai233.net_music_can_play_bili.bili;
 
+import com.zhongbai233.net_music_can_play_bili.media.direct.DirectMediaInput;
+import com.zhongbai233.net_music_can_play_bili.media.direct.DirectMediaLink;
+import com.zhongbai233.net_music_can_play_bili.media.direct.DirectMp4;
 import com.zhongbai233.net_music_can_play_bili.media.sync.PlaybackSync;
 
 import com.github.tartaricacid.netmusic.api.lyric.LyricRecord;
 
-/** B站视频流公共解析器，供手持设备、投影仪和预览界面复用。 */
+import java.io.IOException;
+import java.util.List;
+
+/** B 站与直链 MP4 的视频流解析器，供手持设备、投影仪和预览界面复用。 */
 public final class BiliVideoStreamResolver {
     public static final int DEFAULT_FPS = 30;
 
@@ -13,6 +19,11 @@ public final class BiliVideoStreamResolver {
 
     public static boolean isStoredVideoSelection(String rawUrl) {
         return BiliApiClient.parseStoredVideoSelection(PlaybackSync.strip(rawUrl)) != null;
+    }
+
+    public static boolean hasVideo(String rawUrl) {
+        DirectMediaLink direct = DirectMediaLink.kind(rawUrl);
+        return direct != null ? direct.hasVideo() : isStoredVideoSelection(rawUrl);
     }
 
     public static BiliApiClient.VideoSelection selectionOrNull(String rawUrl) {
@@ -34,9 +45,27 @@ public final class BiliVideoStreamResolver {
 
     private static ResolvedVideoStream resolve(String rawUrl, int qualityCeiling, int fallbackFps,
             String fallbackTitle, boolean allowAiSubtitle, boolean includeSubtitle) throws Exception {
+        String cleanUrl = PlaybackSync.strip(rawUrl);
+        DirectMediaLink direct = DirectMediaLink.kind(cleanUrl);
+        if (direct != null && direct.hasVideo()) {
+            try (var input = new DirectMediaInput(DirectMediaLink.location(cleanUrl))) {
+                DirectMp4 movie = DirectMp4.open(input);
+                DirectMp4.Track track = movie.video();
+                if (track == null) throw new IOException("直链中的视频轨已变更");
+                DecodeMode mode = track.codecId() == 13 ? DecodeMode.HARDWARE_REQUIRED : DecodeMode.AUTO;
+                track.prepare(input, 0);
+                int fps = track.fps();
+                var first = new VideoCandidate(cleanUrl, track.codecId(), track.width(), track.height(), fps, 0, mode);
+                var candidates = mode == DecodeMode.HARDWARE_REQUIRED ? List.of(first)
+                        : List.of(first, new VideoCandidate(cleanUrl, track.codecId(), track.width(),
+                                track.height(), fps, 0, DecodeMode.SOFTWARE_ONLY));
+                return new ResolvedVideoStream(cleanUrl, track.codecId(), track.width(), track.height(),
+                        fps, 0, fallbackTitle, null, mode, candidates);
+            }
+        }
         BiliApiClient.VideoSelection selection = selectionOrNull(rawUrl);
         if (selection == null) {
-            throw new IllegalArgumentException("不是 B 站视频选择: " + rawUrl);
+            throw new IllegalArgumentException("没有可播放的视频轨");
         }
         BiliApiClient.VideoInfo info = BiliApiClient.getVideoInfo(selection.videoId(), selection.page());
         BiliApiClient.VideoStreamPlan plan = BiliApiClient.getVideoStreamPlan(selection.videoId(), info.cid(),

@@ -6,10 +6,8 @@ import com.github.tartaricacid.netmusic.api.resolver.MusicPlayResolverManager;
 import com.github.tartaricacid.netmusic.item.ItemMusicCD;
 import com.mojang.logging.LogUtils;
 import com.zhongbai233.net_music_can_play_bili.media.sync.PlaybackSync;
-import com.zhongbai233.net_music_can_play_bili.client.sync.ClientMediaSyncPayload;
 import com.zhongbai233.net_music_can_play_bili.item.HolographicGlassesItem;
 import com.zhongbai233.net_music_can_play_bili.item.MP4Item;
-import com.zhongbai233.net_music_can_play_bili.item.PadItem;
 import com.zhongbai233.net_music_can_play_bili.link.AudioLinkData;
 import com.zhongbai233.net_music_can_play_bili.link.AudioLinkIndex;
 import com.zhongbai233.net_music_can_play_bili.link.EquippedMediaItems;
@@ -22,7 +20,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -52,15 +49,15 @@ public final class MP4PlaybackSyncManager {
     private static final int DISCOVERY_INTERVAL_TICKS = 40;
     private static final int SOURCE_MISSING_GRACE_TICKS = 20;
     private static final double SYNC_RANGE = AudioPlaybackRange.SYNC_DISTANCE_BLOCKS;
-    private static final MP4PlaybackSourceSessionRegistry<Session> SESSION_REGISTRY =
+    private static final MP4PlaybackSourceSessionRegistry<MP4PlaybackSession> SESSION_REGISTRY =
             new MP4PlaybackSourceSessionRegistry<>();
     private static final UnknownPlaybackBudget UNKNOWN_BUDGET = new UnknownPlaybackBudget(
             Math.max(60L, Math.min(604800L, Long.getLong("ncpb.unknownPlaybackMaxActiveSeconds", 86400L))) * 20L);
     private static final MP4ResolveIntentRegistry RESOLVE_INTENTS = new MP4ResolveIntentRegistry();
-    private static final MP4PlaybackRetryAdmission<Session> RETRY_ADMISSION =
+    private static final MP4PlaybackRetryAdmission<MP4PlaybackSession> RETRY_ADMISSION =
             new MP4PlaybackRetryAdmission<>(SESSION_REGISTRY, RESOLVE_INTENTS,
                     session -> session.playbackSessionId(), session -> session.queueIndex(),
-                    session -> session.rawUrl());
+                    session -> session.track().rawUrl());
     private static final MP4PlaybackProgressPersistence PROGRESS_PERSISTENCE =
             new MP4PlaybackProgressPersistence();
     private static final MP4PlaybackAudienceBroadcaster AUDIENCE_BROADCASTER =
@@ -70,9 +67,8 @@ public final class MP4PlaybackSyncManager {
             (level, session, tick) -> broadcastSession(level, session, MonotonicMediaClock.nowNanos()));
     private static final MP4FailureRecovery FAILURE_RECOVERY = new MP4FailureRecovery();
     private static final MP4PlaybackQueueController QUEUE_CONTROLLER = new MP4PlaybackQueueController(
-            SESSION_REGISTRY, FAILURE_RECOVERY, RESOLVE_INTENTS::invalidate, PROGRESS_PERSISTENCE::record,
-            PROGRESS_PERSISTENCE::flush,
-            (level, session, tick) -> broadcastSession(level, session, MonotonicMediaClock.nowNanos()),
+            SESSION_REGISTRY, FAILURE_RECOVERY, RESOLVE_INTENTS::invalidate, PROGRESS_PERSISTENCE,
+            MP4PlaybackSyncManager::broadcastSession,
             AUDIENCE_BROADCASTER::broadcastStop, MP4PlaybackSyncManager::startDiscovered);
 
     private static final MP4PlaybackTerminationApplication TERMINATION_APPLICATION =
@@ -138,7 +134,7 @@ public final class MP4PlaybackSyncManager {
                 safeDurationSeconds * 1000L);
         long nowNanos = MonotonicMediaClock.nowNanos();
         long gameTime = MonotonicMediaClock.nowTick();
-        Session refreshed = RETRY_ADMISSION.replaceIfCurrent(deviceId, attempt,
+        MP4PlaybackSession refreshed = RETRY_ADMISSION.replaceIfCurrent(deviceId, attempt,
                 current -> current.withRefreshedPlayback(syncedPlayUrl, songName, safeDurationSeconds,
                         elapsedMillis, nowNanos, gameTime));
         if (refreshed == null) {
@@ -169,24 +165,13 @@ public final class MP4PlaybackSyncManager {
         long nowNanos = MonotonicMediaClock.nowNanos();
         long gameTime = MonotonicMediaClock.nowTick();
         long elapsedMillis = clampElapsed(packet.elapsedMillis(), packet.durationSeconds());
-        Session session = new Session(
-                serverLevel.dimension(),
-                owner.getUUID(),
-                packet.sourceId(),
-                packet.sourceType(),
-                packet.sourceEntityId(),
-                owner.blockPosition(),
-                -1,
-                packet.queueIndex(),
-                packet.playUrl(),
-                packet.rawUrl(),
-                packet.songName(),
-                Math.max(0, packet.durationSeconds()),
-                packet.volumePerMille(),
-                playbackSessionId,
-                gameTime - Math.round(elapsedMillis / 50.0D),
-                gameTime,
-                gameTime, MonotonicMediaClock.running(elapsedMillis, nowNanos));
+        var location = new MP4PlaybackSession.Location(serverLevel.dimension(), owner.getUUID(), packet.sourceType(),
+                packet.sourceEntityId(), owner.blockPosition(), -1);
+        var track = new ServerMediaPlayback.ResolvedTrack(packet.rawUrl(), packet.playUrl(), packet.songName(),
+                Math.max(0, packet.durationSeconds()));
+        MP4PlaybackSession session = new MP4PlaybackSession(packet.sourceId(), location, packet.queueIndex(), track,
+                packet.volumePerMille(), playbackSessionId, gameTime, gameTime,
+                MonotonicMediaClock.running(elapsedMillis, nowNanos));
         FAILURE_RECOVERY.cancel(session.sourceId());
         RESOLVE_INTENTS.invalidate(session.sourceId());
         SESSION_REGISTRY.replace(session.sourceId(), session);
@@ -222,17 +207,17 @@ public final class MP4PlaybackSyncManager {
         }
         ItemStack stack = MP4Item.findPlayableInInventory(owner);
         UUID deviceId = MP4Item.readDeviceId(stack);
-        Session session = SESSION_REGISTRY.get(deviceId);
+        MP4PlaybackSession session = SESSION_REGISTRY.get(deviceId);
         return session != null ? MP4PlaybackProgressPolicy.progressPerMille(
                 session.elapsedMillisAtNanos(MonotonicMediaClock.nowNanos()),
-                session.durationSeconds()) : fallback;
+                session.track().durationSeconds()) : fallback;
     }
 
     public static long currentElapsedMillis(ServerPlayer owner, UUID deviceId, long fallback) {
         if (owner == null || !(owner.level() instanceof ServerLevel serverLevel) || deviceId == null) {
             return Math.max(0L, fallback);
         }
-        Session session = SESSION_REGISTRY.get(deviceId);
+        MP4PlaybackSession session = SESSION_REGISTRY.get(deviceId);
         if (session != null) {
             return session.elapsedMillisAtNanos(MonotonicMediaClock.nowNanos());
         }
@@ -274,10 +259,10 @@ public final class MP4PlaybackSyncManager {
             return;
         }
         SESSION_REGISTRY.updateIfPresent(deviceId, session -> {
-            Session updated = session.withVolume(volumePerMille);
+            MP4PlaybackSession updated = session.withVolume(volumePerMille);
             MinecraftServer server = net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer();
             if (server != null) {
-                ServerLevel level = server.getLevel(updated.levelKey());
+                ServerLevel level = server.getLevel(updated.location().levelKey());
                 if (level != null) {
                     AUDIENCE_BROADCASTER.broadcastTimeline(level, updated, MonotonicMediaClock.nowNanos());
                 }
@@ -287,17 +272,17 @@ public final class MP4PlaybackSyncManager {
     }
 
     public static int activeQueueIndex(UUID deviceId) {
-        Session session = SESSION_REGISTRY.get(deviceId);
+        MP4PlaybackSession session = SESSION_REGISTRY.get(deviceId);
         return session != null ? session.queueIndex() : -1;
     }
 
     static boolean matchesActiveSession(UUID deviceId, PlaybackSessionId expectedSessionId, int queueIndex,
             String rawUrl) {
-        Session session = SESSION_REGISTRY.get(deviceId);
+        MP4PlaybackSession session = SESSION_REGISTRY.get(deviceId);
         return session != null && expectedSessionId != null
                 && expectedSessionId.equals(session.playbackSessionId())
                 && session.queueIndex() == queueIndex
-                && Objects.equals(session.rawUrl(), rawUrl != null ? rawUrl : "");
+                && Objects.equals(session.track().rawUrl(), rawUrl != null ? rawUrl : "");
     }
 
     static boolean refreshActiveSession(ServerPlayer requester, UUID deviceId, PlaybackSessionId expectedSessionId,
@@ -307,7 +292,7 @@ public final class MP4PlaybackSyncManager {
                 || resolvedPlayUrl.isBlank() || !(requester.level() instanceof ServerLevel level)) {
             return false;
         }
-        Session current = SESSION_REGISTRY.get(deviceId);
+        MP4PlaybackSession current = SESSION_REGISTRY.get(deviceId);
         if (current == null || !matchesActiveSession(deviceId, expectedSessionId, queueIndex, rawUrl)) {
             return false;
         }
@@ -317,7 +302,7 @@ public final class MP4PlaybackSyncManager {
                 safeDurationSeconds * 1000L);
         long nowNanos = MonotonicMediaClock.nowNanos();
         long gameTime = MonotonicMediaClock.nowTick();
-        Session refreshed = current.withRefreshedPlayback(syncedPlayUrl, songName, safeDurationSeconds,
+        MP4PlaybackSession refreshed = current.withRefreshedPlayback(syncedPlayUrl, songName, safeDurationSeconds,
                 elapsedMillis, nowNanos, gameTime);
         if (!SESSION_REGISTRY.replace(deviceId, current, refreshed)) {
             return false;
@@ -388,21 +373,21 @@ public final class MP4PlaybackSyncManager {
         if (owner == null || deviceId == null || !(owner.level() instanceof ServerLevel level)) {
             return false;
         }
-        Session session = SESSION_REGISTRY.get(deviceId);
+        MP4PlaybackSession session = SESSION_REGISTRY.get(deviceId);
         if (session == null || session.queueIndex() != queueIndex) {
             return false;
         }
         long nowNanos = MonotonicMediaClock.nowNanos();
         long gameTime = MonotonicMediaClock.nowTick();
-        Session base = session.withVolume(volumePerMille);
+        MP4PlaybackSession base = session.withVolume(volumePerMille);
         if (targetMillis >= 0L) {
-            long elapsedMillis = clampElapsed(targetMillis, session.durationSeconds());
+            long elapsedMillis = clampElapsed(targetMillis, session.track().durationSeconds());
             base = base.withElapsedAtNanos(elapsedMillis, nowNanos, gameTime);
             PROGRESS_PERSISTENCE.recordAndFlush(level, deviceId, queueIndex, elapsedMillis,
-                    session.durationSeconds(), Math.max(0, Math.min(1000, volumePerMille)),
+                    session.track().durationSeconds(), Math.max(0, Math.min(1000, volumePerMille)),
                     java.util.Optional.of(session.playbackSessionId()), true);
         }
-        Session resumed = base.asPlayerSource(owner, gameTime);
+        MP4PlaybackSession resumed = base.asPlayerSource(owner, gameTime);
         if (!SESSION_REGISTRY.replace(deviceId, session, resumed)) {
             return false;
         }
@@ -422,13 +407,13 @@ public final class MP4PlaybackSyncManager {
         if (deviceId == null) {
             return;
         }
-        Session session = SESSION_REGISTRY.remove(deviceId);
+        MP4PlaybackSession session = SESSION_REGISTRY.remove(deviceId);
         if (session == null) {
             return;
         }
         long nowNanos = MonotonicMediaClock.nowNanos();
         long gameTime = MonotonicMediaClock.nowTick();
-        Session migrated = session.asItemSource(level, itemEntity.getId(), itemEntity.blockPosition(), gameTime);
+        MP4PlaybackSession migrated = session.asItemSource(level, itemEntity.getId(), itemEntity.blockPosition(), gameTime);
         MP4DeviceLocationIndex.recordItemEntity(level, itemEntity, deviceId);
         PROGRESS_PERSISTENCE.recordPlaying(level, migrated, nowNanos);
         SESSION_REGISTRY.replace(migrated.sourceId(), migrated);
@@ -455,10 +440,6 @@ public final class MP4PlaybackSyncManager {
 
     @SubscribeEvent
     public static void onServerStopping(ServerStoppingEvent event) {
-        BiliWhitelistManager.serverClosing(event.getServer());
-        WhitelistReviewActionPacket.clearPendingShortMutations();
-        WhitelistPreviewPacket.clearPendingPreviews();
-        com.zhongbai233.net_music_can_play_bili.server.DeferredDiscRequests.clear();
         for (ServerLevel level : event.getServer().getAllLevels()) {
             PROGRESS_PERSISTENCE.flush(level);
             MP4DeviceStateStore.flush(level);
@@ -466,18 +447,11 @@ public final class MP4PlaybackSyncManager {
         PROGRESS_PERSISTENCE.clearRuntime();
         MP4DeviceStateStore.clearRuntime();
         MP4StatePacket.clearClientSyncs();
-        PadStatePacket.clearClientSyncs();
-        AudioLinkIndex.clear();
         MP4DeviceLocationIndex.clear();
         MP4DeviceHolderTracker.clear();
-        PadDeviceHolderTracker.clear();
-        PadDocumentStore.clearRuntime();
-        com.zhongbai233.net_music_can_play_bili.server.ControlConsoleEditLeaseRegistry.clear();
-        com.zhongbai233.net_music_can_play_bili.server.ControlConsoleConsumerLeaseRegistry.clear();
         SESSION_REGISTRY.clear();
         RESOLVE_INTENTS.clear();
         FAILURE_RECOVERY.clear();
-        BiliWhitelistManager.clearCanonicalCache();
         UNKNOWN_BUDGET.clear();
     }
 
@@ -518,26 +492,26 @@ public final class MP4PlaybackSyncManager {
                 SOURCE_DISCOVERY.discoverPlayingSources(level);
             }
         }
-        List<Map.Entry<UUID, Session>> activeSessions = SESSION_REGISTRY.entries();
+        List<Map.Entry<UUID, MP4PlaybackSession>> activeSessions = SESSION_REGISTRY.entries();
         UNKNOWN_BUDGET.retain(activeSessions.stream().map(Map.Entry::getKey)
                 .collect(java.util.stream.Collectors.toSet()));
-        for (Map.Entry<UUID, Session> entry : activeSessions) {
+        for (Map.Entry<UUID, MP4PlaybackSession> entry : activeSessions) {
             UUID deviceId = entry.getKey();
-            Session session = entry.getValue();
-            ServerLevel serverLevel = server.getLevel(session.levelKey());
+            MP4PlaybackSession session = entry.getValue();
+            ServerLevel serverLevel = server.getLevel(session.location().levelKey());
             if (serverLevel == null) {
                 TERMINATION_APPLICATION.forgetUnavailableLevel(deviceId, session);
                 continue;
             }
             long nowNanos = MonotonicMediaClock.nowNanos();
             long gameTime = MonotonicMediaClock.nowTick();
-            Session refreshed = SOURCE_DISCOVERY.refreshActiveSource(server, session, gameTime);
+            MP4PlaybackSession refreshed = SOURCE_DISCOVERY.refreshActiveSource(server, session, gameTime);
             if (refreshed != null && !MP4PlaybackSourceDiscovery.sameSource(session, refreshed)) {
                 if (!SESSION_REGISTRY.replace(deviceId, session, refreshed)) {
                     continue;
                 }
                 session = refreshed;
-                ServerLevel refreshedLevel = server.getLevel(session.levelKey());
+                ServerLevel refreshedLevel = server.getLevel(session.location().levelKey());
                 if (refreshedLevel != null) {
                     serverLevel = refreshedLevel;
                     broadcastSession(serverLevel, session, nowNanos);
@@ -545,12 +519,12 @@ public final class MP4PlaybackSyncManager {
             }
             ItemStack stack = MP4PlaybackSourceDiscovery.stack(serverLevel, session);
             if (!MP4PlaybackSourceDiscovery.isActiveMediaStack(serverLevel, stack, session.sourceId())) {
-                Session relocated = SOURCE_DISCOVERY.relocateSession(server, session, gameTime);
+                MP4PlaybackSession relocated = SOURCE_DISCOVERY.relocateSession(server, session, gameTime);
                 if (relocated != null) {
                     if (!SESSION_REGISTRY.replace(deviceId, session, relocated)) {
                         continue;
                     }
-                    ServerLevel relocatedLevel = server.getLevel(relocated.levelKey());
+                    ServerLevel relocatedLevel = server.getLevel(relocated.location().levelKey());
                     if (relocatedLevel != null) {
                         broadcastSession(relocatedLevel, relocated, nowNanos);
                     }
@@ -569,7 +543,7 @@ public final class MP4PlaybackSyncManager {
             if (!SESSION_REGISTRY.clearMissingIfCurrent(deviceId, session)) {
                 continue;
             }
-            boolean unknownExpired = session.durationSeconds() <= 0 && UNKNOWN_BUDGET.tick(deviceId, session.sessionId());
+            boolean unknownExpired = session.track().durationSeconds() <= 0 && UNKNOWN_BUDGET.tick(deviceId, session.sessionId());
             // Commands/retries have their own resolver timeout and always own the next transition.
             if (!mayCompletePlayback(deviceId)) continue;
             if (unknownExpired) {
@@ -583,12 +557,12 @@ public final class MP4PlaybackSyncManager {
             PROGRESS_PERSISTENCE.recordPlaying(serverLevel, session, nowNanos);
             recordAudit(serverLevel, session, nowNanos);
             if (gameTime - session.lastSyncGameTime() >= SYNC_INTERVAL_TICKS) {
-                Session synced = session.withLastSyncGameTime(gameTime);
+                MP4PlaybackSession synced = session.withLastSyncGameTime(gameTime);
                 if (!SESSION_REGISTRY.replace(deviceId, session, synced)) {
                     continue;
                 }
                 if (gameTime - session.lastFullSyncGameTime() >= FULL_SYNC_INTERVAL_TICKS) {
-                    Session fullSynced = synced.withLastFullSyncGameTime(gameTime);
+                    MP4PlaybackSession fullSynced = synced.withLastFullSyncGameTime(gameTime);
                     if (SESSION_REGISTRY.replace(deviceId, synced, fullSynced)) {
                         broadcastSession(serverLevel, fullSynced, nowNanos);
                     }
@@ -641,10 +615,10 @@ public final class MP4PlaybackSyncManager {
                     || !RESOLVE_INTENTS.isCurrent(sourceId, intent)) {
                 return;
             }
-            Session carrier = new Session(level.dimension(), ownerId, sourceId, sourceType, sourceEntityId,
-                    sourcePos, containerSlot, index, "", original.songUrl, "", 0, state.volumePerMille(),
-                    PlaybackSessionId.of(sourceId + "-guard"), 0, 0, 0, MonotonicMediaClock.paused(0L));
-            if (MP4PlaybackSourceDiscovery.stack(level, carrier) != stack || !deviceState(level, stack, sourceId).playing()) {
+            var location = new MP4PlaybackSession.Location(level.dimension(), ownerId, sourceType,
+                    sourceEntityId, sourcePos, containerSlot);
+            if (MP4PlaybackSourceDiscovery.stack(level, sourceId, location) != stack
+                    || !deviceState(level, stack, sourceId).playing()) {
                 RESOLVE_INTENTS.complete(sourceId, intent);
                 return;
             }
@@ -703,10 +677,10 @@ public final class MP4PlaybackSyncManager {
                     durationSeconds * 1000L);
             long nowNanos = MonotonicMediaClock.nowNanos();
             long gameTime = MonotonicMediaClock.nowTick();
-            Session session = new Session(level.dimension(), ownerId, deviceId, sourceType, sourceEntityId, sourcePos,
-                    containerSlot, index, syncedPlayUrl, rawUrl, songName == null ? "" : songName, durationSeconds,
-                    state.volumePerMille(), playbackSessionId, gameTime - Math.round(elapsedMillis / 50.0D), gameTime,
-                    gameTime, MonotonicMediaClock.running(elapsedMillis, nowNanos));
+            var media = new ServerMediaPlayback.ResolvedTrack(rawUrl, syncedPlayUrl,
+                    songName == null ? "" : songName, durationSeconds);
+            MP4PlaybackSession session = new MP4PlaybackSession(deviceId, location, index, media, state.volumePerMille(),
+                    playbackSessionId, gameTime, gameTime, MonotonicMediaClock.running(elapsedMillis, nowNanos));
             if (MP4PlaybackSourceDiscovery.stack(level, session) != stack
                     || !BiliWhitelistManager.acceptsServer(level.getServer())) {
                 RESOLVE_INTENTS.complete(deviceId, intent);
@@ -735,11 +709,11 @@ public final class MP4PlaybackSyncManager {
         AUDIENCE_BROADCASTER.stopExternalPlaybackForLinkedHeadphones(actor, deviceId);
     }
 
-    private static void broadcastSession(ServerLevel level, Session session, long nowNanos) {
+    private static void broadcastSession(ServerLevel level, MP4PlaybackSession session, long nowNanos) {
         if (level == null || session == null) {
             return;
         }
-        ServerPlayer owner = level.getServer().getPlayerList().getPlayer(session.ownerId());
+        ServerPlayer owner = level.getServer().getPlayerList().getPlayer(session.location().ownerId());
         if (!isPlaybackAllowed(level, session.admittedSourceUrl(), owner)) {
             if (SESSION_REGISTRY.remove(session.sourceId(), session)) {
                 RESOLVE_INTENTS.invalidate(session.sourceId());
@@ -808,12 +782,12 @@ public final class MP4PlaybackSyncManager {
         return true;
     }
 
-    private static void recordAudit(ServerLevel level, Session session, long nowNanos) {
+    private static void recordAudit(ServerLevel level, MP4PlaybackSession session, long nowNanos) {
         var position = MP4PlaybackSourceDiscovery.sourcePosition(level, session);
         PlaybackAuditManager.recordMp4(level, session.sourceId(),
                 BlockPos.containing(position.x(), position.y(), position.z()),
-                position.x(), position.y() + 0.65D, position.z(), session.songName(), session.rawUrl(),
-                session.durationSeconds(), session.elapsedMillisAtNanos(nowNanos), session.ownerId());
+                position.x(), position.y() + 0.65D, position.z(), session.track().songName(), session.track().rawUrl(),
+                session.track().durationSeconds(), session.elapsedMillisAtNanos(nowNanos), session.location().ownerId());
     }
 
     private static long clampElapsed(long elapsedMillis, int durationSeconds) {
@@ -825,127 +799,5 @@ public final class MP4PlaybackSyncManager {
             return MP4Item.State.DEFAULT;
         }
         return MP4DeviceStateStore.getOrCreate(level, deviceId, stack).state();
-    }
-
-    record Session(net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> levelKey,
-            UUID ownerId, UUID sourceId, int sourceType, int sourceEntityId, BlockPos sourcePos, int containerSlot,
-            int queueIndex, String playUrl, String rawUrl, String songName, int durationSeconds, int volumePerMille,
-            PlaybackSessionId playbackSessionId, long startedGameTime,
-            long lastSyncGameTime, long lastFullSyncGameTime, MonotonicMediaClock.Anchor playbackClock) {
-        Session {
-            playbackSessionId = Objects.requireNonNull(playbackSessionId, "playbackSessionId");
-            playbackClock = Objects.requireNonNull(playbackClock, "playbackClock");
-            if (PlaybackSync.parseTerminalToken(playUrl).isEmpty()) {
-                playUrl = PlaybackSync.withTerminalToken(playUrl,
-                        com.zhongbai233.net_music_can_play_bili.media.sync.MediaRequestToken.random());
-            }
-        }
-
-        Session(net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> levelKey,
-                UUID ownerId, UUID sourceId, int sourceType, int sourceEntityId, BlockPos sourcePos,
-                int containerSlot, int queueIndex, String playUrl, String rawUrl, String songName,
-                int durationSeconds, int volumePerMille, String sessionId, long startedGameTime,
-                long lastSyncGameTime, long lastFullSyncGameTime, MonotonicMediaClock.Anchor playbackClock) {
-            this(levelKey, ownerId, sourceId, sourceType, sourceEntityId, sourcePos, containerSlot, queueIndex,
-                    playUrl, rawUrl, songName, durationSeconds, volumePerMille, PlaybackSessionId.of(sessionId),
-                    startedGameTime, lastSyncGameTime, lastFullSyncGameTime, playbackClock);
-        }
-
-        String admittedSourceUrl() {
-            return BiliWhitelistManager.playbackIdentity(rawUrl, playUrl);
-        }
-
-        String sessionId() {
-            return playbackSessionId.value();
-        }
-
-        /** Playback time uses the exact admission anchor, independently of tick cadence/grace clocks. */
-        long elapsedMillisAtNanos(long nowNanos) {
-            return playbackClock.elapsedMillis(nowNanos, Math.max(0L, durationSeconds * 1000L));
-        }
-
-        Session withVolume(int newVolumePerMille) {
-            return new Session(levelKey, ownerId, sourceId, sourceType, sourceEntityId, sourcePos, containerSlot,
-                    queueIndex, playUrl, rawUrl, songName, durationSeconds,
-                    Math.max(0, Math.min(1000, newVolumePerMille)), playbackSessionId, startedGameTime,
-                    lastSyncGameTime,
-                    lastFullSyncGameTime, playbackClock);
-        }
-
-        Session withLastSyncGameTime(long gameTime) {
-            return new Session(levelKey, ownerId, sourceId, sourceType, sourceEntityId, sourcePos, containerSlot,
-                    queueIndex, playUrl, rawUrl, songName, durationSeconds, volumePerMille, playbackSessionId,
-                    startedGameTime, gameTime, lastFullSyncGameTime, playbackClock);
-        }
-
-        Session withLastFullSyncGameTime(long gameTime) {
-            return new Session(levelKey, ownerId, sourceId, sourceType, sourceEntityId, sourcePos, containerSlot,
-                    queueIndex, playUrl, rawUrl, songName, durationSeconds, volumePerMille, playbackSessionId,
-                    startedGameTime, lastSyncGameTime, gameTime, playbackClock);
-        }
-
-        Session withElapsedAtNanos(long elapsedMillis, long nowNanos, long gameTime) {
-            return new Session(levelKey, ownerId, sourceId, sourceType, sourceEntityId, sourcePos, containerSlot,
-                    queueIndex, playUrl, rawUrl, songName, durationSeconds, volumePerMille, playbackSessionId,
-                    gameTime - Math.round(Math.max(0L, elapsedMillis) / 50.0D), gameTime, gameTime,
-                    MonotonicMediaClock.running(Math.max(0L, elapsedMillis), nowNanos));
-        }
-
-        Session withRefreshedPlayback(String refreshedPlayUrl, String refreshedSongName,
-                int refreshedDurationSeconds, long elapsedMillis, long nowNanos, long gameTime) {
-            return new Session(levelKey, ownerId, sourceId, sourceType, sourceEntityId, sourcePos, containerSlot,
-                    queueIndex, PlaybackSync.withTerminalToken(refreshedPlayUrl,
-                            com.zhongbai233.net_music_can_play_bili.media.sync.MediaRequestToken.random()),
-                    rawUrl, refreshedSongName != null ? refreshedSongName : songName,
-                    Math.max(0, refreshedDurationSeconds), volumePerMille, playbackSessionId,
-                    gameTime - Math.round(Math.max(0L, elapsedMillis) / 50.0D), gameTime, gameTime,
-                    MonotonicMediaClock.running(Math.max(0L, elapsedMillis), nowNanos));
-        }
-
-        Session withQueueIndex(int newQueueIndex, long gameTime) {
-            return new Session(levelKey, ownerId, sourceId, sourceType, sourceEntityId, sourcePos, containerSlot,
-                    Math.max(0, newQueueIndex), playUrl, rawUrl, songName, durationSeconds, volumePerMille,
-                    playbackSessionId, startedGameTime, gameTime, gameTime, playbackClock);
-        }
-
-        Session resetToStart(long gameTime) {
-            return new Session(levelKey, ownerId, sourceId, sourceType, sourceEntityId, sourcePos, containerSlot,
-                    queueIndex, playUrl, rawUrl, songName, durationSeconds, volumePerMille, playbackSessionId,
-                    gameTime, gameTime, gameTime, MonotonicMediaClock.paused(0L));
-        }
-
-        Session asItemSource(ServerLevel level, int itemEntityId, BlockPos itemPos, long gameTime) {
-            return withSource(level.dimension(), ownerId, ClientMediaSyncPayload.SOURCE_ITEM,
-                    itemEntityId, itemPos.immutable(), -1, gameTime);
-        }
-
-        Session asPlayerSource(ServerPlayer player, long gameTime) {
-            return withSource(player.level().dimension(), player.getUUID(), ClientMediaSyncPayload.SOURCE_PLAYER,
-                    player.getId(), player.blockPosition(), -1, gameTime);
-        }
-
-        Session asBlockSource(ServerLevel level, BlockPos pos, int slot, long gameTime) {
-            return withSource(level.dimension(), ownerId, ClientMediaSyncPayload.SOURCE_BLOCK,
-                    -1, pos.immutable(), slot, gameTime);
-        }
-
-        Session asContainerEntitySource(ServerLevel level, Entity entity, int slot, long gameTime) {
-            return withSource(level.dimension(), ownerId, ClientMediaSyncPayload.SOURCE_CONTAINER_ENTITY,
-                    entity.getId(), entity.blockPosition(), slot, gameTime);
-        }
-
-        Session fromResolved(ServerLevel level, MP4DeviceLocationIndex.ResolvedLocation resolved, long gameTime) {
-            UUID resolvedOwnerId = resolved.sourceType() == ClientMediaSyncPayload.SOURCE_PLAYER
-                    && resolved.ownerId() != null ? resolved.ownerId() : ownerId;
-            return withSource(level.dimension(), resolvedOwnerId, resolved.sourceType(), resolved.sourceEntityId(),
-                    resolved.sourcePos().immutable(), resolved.containerSlot(), gameTime);
-        }
-
-        private Session withSource(net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> newLevel,
-                UUID newOwnerId, int newSourceType, int newEntityId, BlockPos newPos, int newSlot, long gameTime) {
-            return new Session(newLevel, newOwnerId, sourceId, newSourceType, newEntityId, newPos, newSlot,
-                    queueIndex, playUrl, rawUrl, songName, durationSeconds, volumePerMille,
-                    playbackSessionId, startedGameTime, gameTime, gameTime, playbackClock);
-        }
     }
 }

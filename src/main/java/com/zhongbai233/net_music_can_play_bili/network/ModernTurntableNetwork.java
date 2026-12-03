@@ -8,8 +8,8 @@ public final class ModernTurntableNetwork {
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        // 服务端确认音响部署请求，并把真实声位进度推给发起者。
-        PayloadRegistrar registrar = event.registrar("16");
+        // 白名单支持长签名直链，协议 16 的接收端最多只能读取 512 个字符。
+        PayloadRegistrar registrar = event.registrar("17");
         registrar.playToServer(SpeakerCalibrationRequest.TYPE, SpeakerCalibrationRequest.STREAM_CODEC, SpeakerCalibrationRequest::handle);
         registrar.playToClient(SpeakerCalibrationStatus.TYPE, SpeakerCalibrationStatus.STREAM_CODEC, SpeakerCalibrationStatus::handle);
         registrar.playToServer(SpeakerDeploymentRequest.TYPE, SpeakerDeploymentRequest.STREAM_CODEC, SpeakerDeploymentRequest::handle);

@@ -1,5 +1,8 @@
 package com.zhongbai233.net_music_can_play_bili.media.codec;
 
+import com.zhongbai233.net_music_can_play_bili.media.direct.DirectMediaInput;
+import com.zhongbai233.net_music_can_play_bili.media.direct.DirectMediaLink;
+import com.zhongbai233.net_music_can_play_bili.media.direct.DirectMp4;
 import com.mojang.logging.LogUtils;
 import com.zhongbai233.net_music_can_play_bili.media.Fmp4ToMp4Converter;
 import com.zhongbai233.net_music_can_play_bili.media.stream.Fmp4StreamParser;
@@ -318,6 +321,26 @@ public final class Fmp4NativeVideoDecoder implements AutoCloseable {
     }
 
     private void parseStreamOnce(long offsetMillis) throws IOException, UnsupportedAudioFileException {
+        DirectMediaLink direct = DirectMediaLink.kind(videoUrl.toString());
+        if (direct != null && direct.hasVideo()) {
+            var input = new DirectMediaInput(DirectMediaLink.location(videoUrl.toString()));
+            trackInput(input);
+            try {
+                DirectMp4 movie = DirectMp4.open(input);
+                DirectMp4.Track track = movie.video();
+                if (track == null || track.codecId() != codecId) throw new IOException("MP4 视频轨已变更");
+                DecoderConfig config = extractDecoderConfig(track.configuration(), codecId);
+                if (config == null || "avc1".equals(track.codec()) && config.packetPrefix().length == 0)
+                    throw new IOException("无效的 MP4 视频解码配置");
+                decodePump.setSeekWindow(0, 0, offsetMillis);
+                decodePump.configure(config);
+                track.read(input, offsetMillis, () -> closed.get() || decodePump.totalFrames() >= maxFrames,
+                        decodePump::decodeSample);
+            } finally {
+                closeInputTracked(input);
+            }
+            return;
+        }
         Fmp4VideoStreamSeeker.StreamStart seekStart = streamSeeker.open(offsetMillis);
         InputStream stream = trackInput(seekStart.stream());
         try {

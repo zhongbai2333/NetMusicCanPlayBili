@@ -1,5 +1,6 @@
 package com.zhongbai233.net_music_can_play_bili.media.pipeline;
 
+import com.zhongbai233.net_music_can_play_bili.media.audio.AudioStartAlignment;
 import com.zhongbai233.net_music_can_play_bili.client.audio.ClientAudioOutputRegistry;
 import com.zhongbai233.net_music_can_play_bili.bili.StereoOpenALHandler;
 import com.zhongbai233.net_music_can_play_bili.media.audio.PcmPlanarConverter;
@@ -15,7 +16,6 @@ public final class AacOpenALPipeline extends AbstractAudioPipeline {
     private final AacFrameDecoder decoder;
     private final AtomicBoolean cleaned = new AtomicBoolean(false);
     private final StereoOpenALHandler stereo;
-    private long skipBytesRemaining;
 
     public AacOpenALPipeline(byte[] asc, AtomicBoolean ownerClosed) {
         this(asc, ownerClosed, null);
@@ -41,11 +41,16 @@ public final class AacOpenALPipeline extends AbstractAudioPipeline {
 
     public AacOpenALPipeline(byte[] asc, AtomicBoolean ownerClosed, BlockPos sourcePos, float startOffsetSeconds,
             float timelineStartOffsetSeconds, String sessionId, UUID ownerId) {
+        this(asc, ownerClosed, sourcePos, new AudioStartAlignment(0, startOffsetSeconds),
+                timelineStartOffsetSeconds, sessionId, ownerId);
+    }
+
+    AacOpenALPipeline(byte[] asc, AtomicBoolean ownerClosed, BlockPos sourcePos, AudioStartAlignment start,
+            float timelineStartOffsetSeconds, String sessionId, UUID ownerId) {
         super("fMP4", "aac", null, true);
-        this.decoder = new AacFrameDecoder(asc, ownerClosed::get);
+        this.decoder = new AacFrameDecoder(asc, ownerClosed::get, start);
         this.stereo = new StereoOpenALHandler();
         this.stereo.setSampleRate((int) decoder.format().getSampleRate());
-        this.skipBytesRemaining = skipBytes(decoder.format(), startOffsetSeconds);
         ClientAudioOutputRegistry.registerStereo(stereo, sourcePos, timelineStartOffsetSeconds, sessionId, ownerId);
     }
 
@@ -92,38 +97,9 @@ public final class AacOpenALPipeline extends AbstractAudioPipeline {
         }
     }
 
-    private void enqueuePcm(byte[] pcm, AudioFormat format) {
-        byte[] audible = applySkip(pcm);
-        if (audible.length > 0) {
-            float[][] planar = PcmPlanarConverter.from16Bit(audible, format.getChannels());
-            stereo.observeFirstPcm(planar);
-            stereo.enqueuePcm(planar);
-        }
-    }
-
-    private byte[] applySkip(byte[] pcm) {
-        if (skipBytesRemaining <= 0L || pcm.length == 0) {
-            return pcm;
-        }
-        int skipped = (int) Math.min(skipBytesRemaining, pcm.length);
-        skipBytesRemaining -= skipped;
-        if (skipped >= pcm.length) {
-            return new byte[0];
-        }
-        byte[] tail = new byte[pcm.length - skipped];
-        System.arraycopy(pcm, skipped, tail, 0, tail.length);
-        return tail;
-    }
-
-    private static long skipBytes(AudioFormat format, float seconds) {
-        if (seconds <= 0f) {
-            return 0L;
-        }
-        int frameSize = format.getFrameSize();
-        if (frameSize <= 0) {
-            int bytesPerSample = Math.max(1, (format.getSampleSizeInBits() + 7) / 8);
-            frameSize = bytesPerSample * Math.max(1, format.getChannels());
-        }
-        return Math.max(0L, Math.round(format.getSampleRate() * seconds) * (long) frameSize);
+    private void enqueuePcm(byte[] pcm, int offset, int length) {
+        float[][] planar = PcmPlanarConverter.from16Bit(pcm, offset, length, decoder.format().getChannels());
+        stereo.observeFirstPcm(planar);
+        stereo.enqueuePcm(planar);
     }
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Decode the frozen real AV1 fixture through the current platform's v39 JNI bundle."""
+"""Decode the frozen real AV1 fixture through the current platform's embedded JNI bundle."""
 
 from __future__ import annotations
 

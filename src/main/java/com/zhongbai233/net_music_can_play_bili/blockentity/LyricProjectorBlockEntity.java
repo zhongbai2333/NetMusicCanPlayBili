@@ -1,8 +1,9 @@
 package com.zhongbai233.net_music_can_play_bili.blockentity;
 
+import com.zhongbai233.net_music_can_play_bili.block.ModernTurntableBlock;
+import com.zhongbai233.net_music_can_play_bili.client.sync.ClientAiSubtitleRegistry;
 import com.github.tartaricacid.netmusic.api.lyric.LyricRecord;
 import com.zhongbai233.net_music_can_play_bili.init.ModBlockEntities;
-import com.zhongbai233.net_music_can_play_bili.init.ModBlocks;
 import com.zhongbai233.net_music_can_play_bili.link.LinkHelper;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponentMap;
@@ -13,7 +14,7 @@ import net.minecraft.world.level.storage.ValueOutput;
 
 import javax.annotation.Nullable;
 
-public class LyricProjectorBlockEntity extends SyncedBlockEntity implements ProjectorPlacement {
+public class LyricProjectorBlockEntity extends SyncedBlockEntity implements ProjectorPlacement, ProjectorSourceBinding {
     private static final String LINK_KEY = "LinkedTarget";
     private static final String PROJ_YAW = "ProjYaw";
     private static final String PROJ_PITCH = "ProjPitch";
@@ -57,10 +58,17 @@ public class LyricProjectorBlockEntity extends SyncedBlockEntity implements Proj
 
     public void linkTo(BlockPos turntablePos) {
         this.linkedTurntablePos = turntablePos.immutable();
+        scheduleSourceCheck(this);
         syncClientLink();
         markDirtyAndSync();
     }
 
+    @Override
+    public boolean acceptsSource(BlockState state) {
+        return state.getBlock() instanceof ModernTurntableBlock;
+    }
+
+    @Override
     public void unlink() {
         this.linkedTurntablePos = null;
         this.cachedLyricRecord = null;
@@ -209,16 +217,15 @@ public class LyricProjectorBlockEntity extends SyncedBlockEntity implements Proj
     @Override
     public void onLoad() {
         super.onLoad();
+        scheduleSourceCheck(this);
         syncClientLink();
     }
 
     @Override
     public void setRemoved() {
         if (level != null && level.isClientSide()) {
-            boolean bindingDestroyed = !level.getBlockState(worldPosition).is(ModBlocks.LYRIC_PROJECTOR.get());
-            if (bindingDestroyed) {
-                com.zhongbai233.net_music_can_play_bili.link.ClientLinkRegistry.unlink(worldPosition);
-            }
+            ClientAiSubtitleRegistry.release(worldPosition);
+            com.zhongbai233.net_music_can_play_bili.link.ClientLinkRegistry.unlink(worldPosition);
         }
         super.setRemoved();
     }
@@ -254,6 +261,7 @@ public class LyricProjectorBlockEntity extends SyncedBlockEntity implements Proj
         this.projectionDistanceZ = input.getFloatOr(PROJ_DISTANCE_Z, 0.0F);
         this.projectionMode = input.getIntOr(PROJ_MODE, 0);
         this.allowAi = input.getBooleanOr(ALLOW_AI, false);
+        scheduleSourceCheck(this);
         syncClientLink();
     }
 

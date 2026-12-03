@@ -1,5 +1,7 @@
 package com.zhongbai233.net_music_can_play_bili.bili;
 
+import com.zhongbai233.net_music_can_play_bili.media.direct.DirectMediaLink;
+
 import java.net.URI;
 import java.util.Locale;
 import java.util.regex.Matcher;
@@ -54,6 +56,8 @@ public final class BiliVideoReferenceParser {
         if (direct != null) {
             return direct;
         }
+        // 第三方签名路径可能碰巧含有 BV 或 av 字串，仍应按原 URL 审核与播放。
+        if (DirectMediaLink.location(raw) != null) return null;
         Matcher bv = BV_ANYWHERE.matcher(raw);
         if (bv.find()) {
             String value = bv.group();

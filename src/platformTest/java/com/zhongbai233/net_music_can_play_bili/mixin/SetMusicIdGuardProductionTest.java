@@ -7,6 +7,8 @@ import com.github.tartaricacid.netmusic.inventory.ComputerMenu;
 import com.github.tartaricacid.netmusic.inventory.io.CDInput;
 import com.github.tartaricacid.netmusic.inventory.io.CDOutput;
 import com.zhongbai233.net_music_can_play_bili.Config;
+import com.zhongbai233.net_music_can_play_bili.gui.DirectDiscBurn;
+import com.zhongbai233.net_music_can_play_bili.media.direct.DirectMediaLink;
 import com.zhongbai233.net_music_can_play_bili.server.*;
 import com.zhongbai233.net_music_can_play_bili.testsupport.PlatformBootstrap;
 import java.lang.reflect.*;
@@ -119,6 +121,22 @@ class SetMusicIdGuardProductionTest {
         @Test void actualGuardAllowsOrdinaryUrlWhenWhitelistDisabled()throws Exception{
             Config.enableLinkWhitelist=false;assertFalse(invoke(song("https://ordinary-fixture.test/a.mp3")).isCancelled());assertTrue(delegated.isEmpty());assertTrue(canonical.isEmpty());
         }
+        @ParameterizedTest
+        @ValueSource(strings = {"movie", "影片"})
+        void directRecordingLimitCountsTheEncodedLinkAndExcludesTheTrackMarker(String path) throws Exception {
+            Config.enableLinkWhitelist = false;
+            String prefix = "https://cdn.example/" + path + "?sig=";
+            int prefixLength = java.net.URI.create(prefix).toASCIIString().length();
+            String exact = prefix + "a".repeat(DirectMediaLink.MAX_INPUT_LENGTH - prefixLength);
+            String fragment = "#ncpb_media=av";
+            assertNotNull(DirectMediaLink.location(exact + fragment));
+            assertFalse(invoke(song(exact + fragment)).isCancelled());
+            assertNull(DirectMediaLink.location(exact + "a" + fragment));
+            assertTrue(invoke(song(exact + "a" + fragment)).isCancelled());
+            verify(player).sendSystemMessage(Component.translatable("gui.net_music_can_play_bili.direct.too_long",
+                    DirectMediaLink.MAX_INPUT_LENGTH));
+            assertTrue(delegated.isEmpty());
+        }
         @Test void actualGuardNormalizesVideoPageUrlBeforeDelegatingNetMusic()throws Exception{
             var input=song("https://www.bilibili.com/video/BV1xx411c7mD?p=2");input.readOnly=true;
             assertTrue(invoke(input).isCancelled());assertEquals(1,delegated.size());assertEquals(BV,delegated.getFirst().song().songUrl);assertTrue(delegated.getFirst().song().readOnly);
@@ -131,6 +149,99 @@ class SetMusicIdGuardProductionTest {
 
     @Nested class NetMusicTarget {
         @BeforeEach void setup(){PlatformBootstrap.initialize();}
+        @Test
+        void computerStopsAnOverlongUrlBeforeNetMusicCanWriteIt() throws Exception {
+            var screen = mock(ComputerMenuScreenMixin.class);
+            var type = ComputerMenuScreenMixin.class;
+            var input = mock(net.minecraft.client.gui.components.EditBox.class);
+            when(input.getValue()).thenReturn("https://cdn.example/?sig=" + "a".repeat(DirectMediaLink.MAX_INPUT_LENGTH));
+            var urlField = type.getDeclaredField("urlTextField");
+            urlField.setAccessible(true);
+            urlField.set(screen, input);
+            var burnField = type.getDeclaredField("net_music_can_play_bili$burn");
+            burnField.setAccessible(true);
+            var burn = mock(DirectDiscBurn.class);
+            burnField.set(screen, burn);
+
+            var hook = type.getDeclaredMethod("net_music_can_play_bili$burnDirectLink", CallbackInfo.class);
+            hook.setAccessible(true);
+            var result = new CallbackInfo("handleCraftButton", true);
+            hook.invoke(screen, result);
+            assertTrue(result.isCancelled());
+            var tips = type.getDeclaredField("tips");
+            tips.setAccessible(true);
+            assertEquals(Component.translatable("gui.net_music_can_play_bili.direct.too_long",
+                    DirectMediaLink.MAX_INPUT_LENGTH), tips.get(screen));
+            verify(burn).cancel();
+            verifyNoMoreInteractions(burn);
+        }
+        @ParameterizedTest
+        @CsvSource({
+                "'','',https://cdn.example/stream?sig=abc,false",
+                "'','',https://cdn.example,false",
+                "BV1xx411c7mD,BV1xx411c7mD,https://x.co,false",
+                "https://www.bil,'',https://www.bili,true",
+                "https://example.org,'',https://example.org/,false",
+                "'','',https://www.bilibili.com/video/BV1xx411c7mD?p=2,true",
+                "'','',https://b23.tv/abc123,true",
+                "'','',https://music.163.com/song?id=10000,true",
+                "'','',dj/10000,true"
+        })
+        void burnerEditBoxRejectsMediaPastesAndAllowsNativeIdsAndOfficialLinks(
+                String before, String selected, String after, boolean accepted) throws Exception {
+            var screen = mock(CDBurnerMenuScreenMixin.class);
+            var field = mock(net.minecraft.client.gui.components.EditBox.class);
+            when(field.getValue()).thenReturn(before);
+            when(field.getHighlighted()).thenReturn(selected);
+            var input = CDBurnerMenuScreenMixin.class.getDeclaredField("textField");
+            input.setAccessible(true);
+            input.set(screen, field);
+            var filter = CDBurnerMenuScreenMixin.class.getDeclaredMethod("net_music_can_play_bili$acceptBurnerInput", String.class);
+            filter.setAccessible(true);
+            assertEquals(accepted, filter.invoke(screen, after));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"https://cdn.example/movie.mp4", "https://cdn.example/AUDIO?token=abc"})
+        void burnerDirectInputOnlyShowsTheComputerHint(String url) throws Exception {
+            var screen = mock(CDBurnerMenuScreenMixin.class);
+            var input = mock(net.minecraft.client.gui.components.EditBox.class);
+            when(input.getValue()).thenReturn(url);
+            var inputField = CDBurnerMenuScreenMixin.class.getDeclaredField("textField");
+            inputField.setAccessible(true);
+            inputField.set(screen, input);
+            var hook = CDBurnerMenuScreenMixin.class.getDeclaredMethod("onHandleCraftButton", CallbackInfo.class);
+            hook.setAccessible(true);
+            var result = new CallbackInfo("handleCraftButton", true);
+            try (var network = mockStatic(com.github.tartaricacid.netmusic.network.NetworkHandler.class);
+                 var probe = mockStatic(com.zhongbai233.net_music_can_play_bili.media.direct.DirectMediaProbe.class)) {
+                hook.invoke(screen, result);
+                assertTrue(result.isCancelled());
+                var tips = CDBurnerMenuScreenMixin.class.getDeclaredField("tips");
+                tips.setAccessible(true);
+                assertEquals(Component.translatable("gui.net_music_can_play_bili.direct.computer_only"), tips.get(screen));
+                probe.verifyNoInteractions();
+                network.verifyNoInteractions();
+            }
+        }
+
+        @ParameterizedTest
+        @CsvSource({
+                "https://cdn.example/audio?sig=123,true",
+                "https://cdn.example/movie#ncpb_media=av,true",
+                "https://music.163.com/song/media/outer/url?id=12345.mp3,false",
+                "BV1xx411c7mD|p=2,false",
+                "av12345|p=1,false"
+        })
+        void burnerChecksTheSourceAtThePointOfWriting(String url, boolean restricted) throws Exception {
+            var hook = CDBurnerMenuMixin.class.getDeclaredMethod("net_music_can_play_bili$checkBurnerSource",
+                    ItemMusicCD.SongInfo.class, CallbackInfo.class);
+            hook.setAccessible(true);
+            var result = new CallbackInfo("setSongInfo", true);
+            hook.invoke(mock(CDBurnerMenuMixin.class), new ItemMusicCD.SongInfo(url, "Track", 19, false), result);
+            assertEquals(restricted, result.isCancelled());
+        }
+
         @ParameterizedTest @CsvSource({"burner,false","burner,true","computer,false","computer,true"})
         void actualNetMusicTargetConsumesOneDiscPreservesReadOnlyAndDuplicateCannotConsumeAgain(String kind,boolean locked) throws Exception {
             AbstractContainerMenu menu=kind.equals("burner")?mock(CDBurnerMenu.class,CALLS_REAL_METHODS):mock(ComputerMenu.class,CALLS_REAL_METHODS);

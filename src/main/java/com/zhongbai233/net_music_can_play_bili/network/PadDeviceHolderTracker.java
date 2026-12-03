@@ -1,5 +1,6 @@
 package com.zhongbai233.net_music_can_play_bili.network;
 
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import com.zhongbai233.net_music_can_play_bili.media.sync.MonotonicMediaClock;
 
 import com.zhongbai233.net_music_can_play_bili.item.PadItem;
@@ -61,6 +62,12 @@ public final class PadDeviceHolderTracker {
             LAST_SENT.keySet().removeIf(key -> sourceId.equals(key.sourceId()));
             LAST_FORCED_SYNC.keySet().removeIf(key -> sourceId.equals(key.sourceId()));
         }
+    }
+
+    public static void onServerStopping(ServerStoppingEvent event) {
+        clear();
+        PadStatePacket.clearClientSyncs();
+        PadDocumentStore.clearRuntime();
     }
 
     public static void clear() {

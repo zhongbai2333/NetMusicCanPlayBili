@@ -2,6 +2,7 @@ package com.zhongbai233.net_music_can_play_bili.media.pipeline;
 
 import com.zhongbai233.net_music_can_play_bili.bili.DolbyAudioHandler;
 import com.zhongbai233.net_music_can_play_bili.client.audio.ClientAudioOutputRegistry;
+import com.zhongbai233.net_music_can_play_bili.media.audio.AudioStartAlignment;
 import net.minecraft.core.BlockPos;
 
 import javax.sound.sampled.AudioFormat;
@@ -45,10 +46,16 @@ public final class DolbyEc3Pipeline extends AbstractAudioPipeline {
 
     public DolbyEc3Pipeline(String container, AtomicBoolean ownerClosed, BlockPos sourcePos, float startOffsetSeconds,
             float timelineStartOffsetSeconds, String sessionId, UUID ownerId) {
+        this(container, ownerClosed, sourcePos, startOffsetSeconds, timelineStartOffsetSeconds, sessionId, ownerId,
+                AudioStartAlignment.NONE);
+    }
+
+    DolbyEc3Pipeline(String container, AtomicBoolean ownerClosed, BlockPos sourcePos, float compressedSeekSeconds,
+            float timelineStartOffsetSeconds, String sessionId, UUID ownerId, AudioStartAlignment start) {
         super(container, "ec-3", "Dolby Atmos", true);
-        this.dolby = new DolbyAudioHandler();
+        this.dolby = new DolbyAudioHandler(start);
         this.accessUnits = new Eac3AccessUnitReader(ownerClosed::get, this::enqueueAccessUnit);
-        this.skipFramesRemaining = skipFrames(startOffsetSeconds);
+        this.skipFramesRemaining = skipFrames(compressedSeekSeconds);
         ClientAudioOutputRegistry.register(dolby, sourcePos, timelineStartOffsetSeconds, sessionId, ownerId);
     }
 

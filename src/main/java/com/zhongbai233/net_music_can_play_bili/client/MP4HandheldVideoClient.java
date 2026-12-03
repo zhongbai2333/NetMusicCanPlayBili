@@ -124,7 +124,7 @@ public final class MP4HandheldVideoClient {
             state.resolvingKey = key;
             state.failedKey = HandheldPlaybackKey.EMPTY;
             state.endedKey = HandheldPlaybackKey.EMPTY;
-            if (!BiliVideoStreamResolver.isStoredVideoSelection(playback.rawUrl())) {
+            if (!BiliVideoStreamResolver.hasVideo(playback.rawUrl())) {
                 state.resolvingKey = HandheldPlaybackKey.EMPTY;
                 state.failedKey = key;
                 state.audioOnly = true;
@@ -445,7 +445,7 @@ public final class MP4HandheldVideoClient {
                         if (error != null) {
                             state.resolvingKey = HandheldPlaybackKey.EMPTY;
                             state.failedKey = key;
-                            state.audioOnly = !BiliVideoStreamResolver.isStoredVideoSelection(playback.rawUrl());
+                            state.audioOnly = !BiliVideoStreamResolver.hasVideo(playback.rawUrl());
                             state.statusText = state.audioOnly ? "纯音乐" : "视频解析失败";
                             reportVideoOnlyFailure(deviceId, key.sessionId(), transportToken, error);
                             LOGGER.warn("MP4 横屏视频流解析失败: session={} raw='{}' reason={}", playback.sessionId(),

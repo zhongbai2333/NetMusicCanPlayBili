@@ -25,6 +25,11 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 
+import com.zhongbai233.net_music_can_play_bili.media.direct.DirectMediaLink;
+import com.zhongbai233.net_music_can_play_bili.media.direct.DirectMediaProbe;
+
+import com.zhongbai233.net_music_can_play_bili.media.sync.PlaybackSync;
+
 import java.util.OptionalLong;
 import java.util.Objects;
 import java.util.UUID;
@@ -54,6 +59,8 @@ public class WhitelistPreviewScreen extends Screen {
     private boolean closeHovered;
     private String durationProbeKey = "";
     private CancellableTaskFuture<OptionalLong> durationProbeTask;
+    private CancellableTaskFuture<DirectMediaProbe> directProbeTask;
+    private boolean directProbeFailed;
     private String resolvingVideoKey = "";
     private boolean videoResolveFailed;
     private boolean videoResolveNetworkFailure;
@@ -447,7 +454,7 @@ public class WhitelistPreviewScreen extends Screen {
         if (packet == null) {
             return;
         }
-        if (locallyPaused || !packet.playing()) {
+        if (directProbeTask != null || directProbeFailed || locallyPaused || !packet.playing()) {
             return;
         }
         ClientMediaAudioRouting.registerLocalPrivateSource(packet.previewId());
@@ -462,8 +469,8 @@ public class WhitelistPreviewScreen extends Screen {
     private void startPreviewVideo(WhitelistPreviewPacket packet, String sessionId) {
         videoResolveFailed = false;
         videoResolveNetworkFailure = false;
-        if (BiliVideoStreamResolver.isStoredVideoSelection(packet.videoUrl())) {
-            resolveAndStartBiliPreviewVideo(packet, sessionId);
+        if (BiliVideoStreamResolver.hasVideo(packet.videoUrl())) {
+            resolveAndStartPreviewVideo(packet, sessionId);
             return;
         }
         VideoBillboardPreview.startRgbaPreviewAt(packet.videoUrl(), packet.videoWidth(), packet.videoHeight(),
@@ -471,7 +478,7 @@ public class WhitelistPreviewScreen extends Screen {
                 packet.previewId());
     }
 
-    private void resolveAndStartBiliPreviewVideo(WhitelistPreviewPacket packet, String sessionId) {
+    private void resolveAndStartPreviewVideo(WhitelistPreviewPacket packet, String sessionId) {
         String key = sessionId + ':' + packet.videoUrl();
         if (key.equals(resolvingVideoKey)) {
             return;
@@ -589,6 +596,31 @@ public class WhitelistPreviewScreen extends Screen {
         }
         cancelDurationProbe();
         durationProbeKey = key;
+        // 白名单只存资源地址。管理员打开预览后在自己的客户端探测，服务器无需获取文件。
+        var location = DirectMediaLink.location(packet.rawUrl());
+        if (location != null && DirectMediaLink.kind(probeUrl) == null
+                && !"music.163.com".equalsIgnoreCase(location.getHost())) {
+            var task = DirectMediaProbe.inspectAsync(location);
+            directProbeTask = task;
+            task.whenComplete((media, error) -> Minecraft.getInstance().execute(() -> {
+                if (directProbeTask != task || payload != packet) return;
+                directProbeTask = null;
+                if (error != null) {
+                    directProbeFailed = true;
+                    previewRequestStatus = "无法读取此直链中的媒体";
+                    return;
+                }
+                String marked = media.kind().store(location);
+                String synced = PlaybackSync.withSync(marked, WhitelistPreviewPacket.sessionId(packet.previewId(),
+                        packet.elapsedMillis()), packet.elapsedMillis(), media.seconds() * 1000L);
+                payload = new WhitelistPreviewPacket(packet.previewId(), media.title(), packet.rawUrl(), synced,
+                        media.kind().hasVideo() ? marked : "", 1, 1, 30, 0, media.seconds(),
+                        packet.elapsedMillis(), packet.playing(), packet.requestId());
+                startPlayback(payload);
+                rebuildButtons();
+            }));
+            return;
+        }
         CancellableTaskFuture<OptionalLong> task = AudioDurationProbe.probeMillisAsync(probeUrl);
         durationProbeTask = task;
         task.whenComplete((duration, error) -> Minecraft.getInstance().execute(() -> {
@@ -603,6 +635,10 @@ public class WhitelistPreviewScreen extends Screen {
     }
 
     private void cancelDurationProbe() {
+        CancellableTaskFuture<DirectMediaProbe> direct = directProbeTask;
+        directProbeTask = null;
+        directProbeFailed = false;
+        if (direct != null) direct.cancel(true);
         CancellableTaskFuture<OptionalLong> task = durationProbeTask;
         durationProbeTask = null;
         durationProbeKey = "";
