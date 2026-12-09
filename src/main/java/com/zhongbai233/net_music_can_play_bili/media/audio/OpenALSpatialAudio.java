@@ -63,6 +63,13 @@ public class OpenALSpatialAudio {
     private float speakerHighGain = 1, speakerDirectGain = 1;
     private SpeakerReverbBus roomBus, doorwayBus;
     private long roomTailUntil;
+    /** 新卷积先收到节目音频，随后淡出旧输入并等待旧槽自然衰减。 */
+    private static final long LEARNED_PREROLL_NANOS = 120_000_000L;
+    private static final long LEARNED_FADE_NANOS = 240_000_000L;
+    private boolean learnedMix;
+    private int learnedIndex;
+    private long learnedMixAt, learnedTransitionAt, learnedDrainAt;
+    private float learnedCurrentRatio, learnedIncomingRatio;
     private boolean speakerFilterUnavailable;
     private int speakerFilter;
     private long speakerFilterContext;
@@ -553,17 +560,111 @@ public class OpenALSpatialAudio {
     /** 一台单声道音源分别向本地与相邻房间发送，并在效果槽不可用时维持直达电平。 */
     public synchronized void setSpeakerMix(float baseGain, SpeakerTransmission direct, SpeakerReverbBus local,
             float roomRatio, SpeakerReverbBus doorway, float doorwayRatio) {
+        setSpeakerMix(baseGain, direct, local, roomRatio, doorway, doorwayRatio, null);
+    }
+
+    /** 实验尾音已经包含声源到耳位的连通与能量，按原有节目电平独立发送。 */
+    public synchronized void setSpeakerMix(float baseGain, SpeakerTransmission direct, SpeakerReverbBus local,
+            float roomRatio, SpeakerReverbBus doorway, float doorwayRatio, SpeakerReverbBus learned) {
+        setSpeakerMix(baseGain, direct, local, roomRatio, doorway, doorwayRatio, learned, 1);
+    }
+
+    /** 共享尾音沿用代表音箱的脉冲，各音箱保留独立的发送电平。 */
+    public synchronized void setSpeakerMix(float baseGain, SpeakerTransmission direct, SpeakerReverbBus local,
+            float roomRatio, SpeakerReverbBus doorway, float doorwayRatio, SpeakerReverbBus learned, float learnedRatio) {
+        setSpeakerMix(baseGain, direct, local, roomRatio, doorway, doorwayRatio, learned, learnedRatio, System.nanoTime());
+    }
+
+    synchronized void setSpeakerMix(float baseGain, SpeakerTransmission direct, SpeakerReverbBus local,
+            float roomRatio, SpeakerReverbBus doorway, float doorwayRatio, SpeakerReverbBus learned, float learnedRatio, long now) {
         if (!initialized || deviceLost || numBeds != 1 || numObjects != 0) return;
         float dry = clampGain(baseGain * direct.gain());
+        if (learned != null && !paused && !speakerFilterUnavailable
+                && mixLearnedRoom(baseGain, dry, direct.highGain(), learned, learnedRatio, now)) return;
+        if (learnedMix) detachRoom();
         float wet = local == null ? 0 : clampGain(baseGain * roomRatio);
         float door = doorway == null ? 0 : clampGain(baseGain * doorwayRatio);
         float carrier = Math.max(dry, Math.max(wet, door));
         roomBus = bindRoom(roomBus, local, wet, carrier);
         doorwayBus = bindRoom(doorwayBus, doorway, door, carrier);
+        finishSpeakerMix(dry, carrier, direct.highGain());
+    }
+
+    private boolean mixLearnedRoom(float base, float dry, float high, SpeakerReverbBus target, float ratio, long now) {
+        int source = bedSources[0];
+        if (!learnedMix) {
+            float wet = clampGain(base * ratio);
+            float carrier = Math.max(dry, wet);
+            if (wet <= 0 || !bindLearnedRoom(target, wet / carrier)) return false;
+            roomBus = target;
+            doorwayBus = bindRoom(doorwayBus, null, 0, carrier);
+            learnedMix = true;
+            learnedIndex = 0;
+            learnedCurrentRatio = ratio;
+            learnedMixAt = now;
+            finishSpeakerMix(dry, carrier, high);
+            return true;
+        }
+        float blend = (float) -Math.expm1(-Math.max(0, now - learnedMixAt) / 150_000_000.0);
+        learnedMixAt = now;
+        if (target == roomBus) learnedCurrentRatio += blend * (ratio - learnedCurrentRatio);
+        if (target == doorwayBus) learnedIncomingRatio += blend * (ratio - learnedIncomingRatio);
+        if (doorwayBus == null && target != roomBus && target.bind(this, source, 0, 1 - learnedIndex)) {
+            doorwayBus = target;
+            learnedIncomingRatio = ratio;
+            learnedTransitionAt = now;
+            learnedDrainAt = Long.MIN_VALUE;
+        } else if (doorwayBus == null && target != roomBus) {
+            // 只有一路原生发送的设备保持旧脉冲，仍能逐渐改变湿声电平。
+            learnedCurrentRatio += blend * (ratio - learnedCurrentRatio);
+        }
+
+        float oldWet = clampGain(base * learnedCurrentRatio);
+        if (doorwayBus != null) {
+            long elapsed = now - learnedTransitionAt;
+            float newWet = clampGain(base * learnedIncomingRatio) * learnedFade(elapsed);
+            float fadingWet = oldWet * (1 - learnedFade(elapsed - LEARNED_PREROLL_NANOS));
+            float carrier = Math.max(dry, Math.max(fadingWet, newWet));
+            if (doorwayBus.bind(this, source, sendRatio(newWet, carrier), 1 - learnedIndex)) {
+                boolean oldStillBound = roomBus.bind(this, source, sendRatio(fadingWet, carrier), learnedIndex);
+                if (oldStillBound && elapsed >= LEARNED_PREROLL_NANOS + LEARNED_FADE_NANOS
+                        && learnedDrainAt == Long.MIN_VALUE) learnedDrainAt = now;
+                if (!oldStillBound || learnedDrainAt != Long.MIN_VALUE && now - learnedDrainAt >= roomBus.tailNanos()) {
+                    roomBus.detach(this);
+                    roomBus = doorwayBus;
+                    doorwayBus = null;
+                    learnedIndex = 1 - learnedIndex;
+                    learnedCurrentRatio = learnedIncomingRatio;
+                }
+                finishSpeakerMix(dry, carrier, high);
+                return true;
+            }
+            doorwayBus.detach(this);
+            doorwayBus = null;
+        }
+        float carrier = Math.max(dry, oldWet);
+        if (!roomBus.bind(this, source, sendRatio(oldWet, carrier), learnedIndex)) return false;
+        finishSpeakerMix(dry, carrier, high);
+        return true;
+    }
+
+    private static float learnedFade(long elapsed) {
+        float t = Math.clamp(elapsed / (float) LEARNED_FADE_NANOS, 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+
+    private static float sendRatio(float wet, float carrier) { return carrier > 0 ? wet / carrier : 0; }
+
+    private void finishSpeakerMix(float dry, float carrier, float highGain) {
         boolean hasSend = roomBus != null || doorwayBus != null;
-        setSpeakerFilter(hasSend ? dry / carrier : 1, direct.highGain());
+        setSpeakerFilter(hasSend ? dry / carrier : 1, highGain);
         if (speakerFilterUnavailable || !hasSend) detachRoom();
         setBedGain(0, roomBus == null && doorwayBus == null ? dry : carrier);
+    }
+
+    private boolean bindLearnedRoom(SpeakerReverbBus learned, float gain) {
+        if (roomBus == null || roomBus == learned) return learned.bind(this, bedSources[0], gain);
+        return SpeakerReverbBus.replace(roomBus, learned, this, bedSources[0], gain);
     }
 
     private SpeakerReverbBus bindRoom(SpeakerReverbBus previous, SpeakerReverbBus desired, float gain, float carrier) {
@@ -578,6 +679,7 @@ public class OpenALSpatialAudio {
         if (roomBus != null) roomBus.detach(this);
         if (doorwayBus != null) doorwayBus.detach(this);
         roomBus = doorwayBus = null;
+        learnedMix = false;
         roomTailUntil = 0;
     }
 

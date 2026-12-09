@@ -14,6 +14,8 @@ public final class WorldSpeakerAcoustics {
     private long nextProbe = Long.MIN_VALUE;
     private long transitionStart;
     private long nextDetour;
+    private record RoomSample(Vec3 ear, SpeakerTransmission transmission) {}
+    private volatile @Nullable RoomSample roomSample;
     private @Nullable SpeakerDiffractionSearch search;
     private @Nullable SpeakerDiffraction detour;
 
@@ -27,9 +29,9 @@ public final class WorldSpeakerAcoustics {
         nextProbe = now + 200_000_000L;
         SpeakerRayCapture capture = SpeakerRayDebug.isRecording() ? new SpeakerRayCapture() : null;
         SpeakerTransmission next = SpeakerSoundRay.sample(level, listener, speaker, capture);
+        roomSample = new RoomSample(listener, next);
         // 薄障碍有时仍透过大半低频，但已削弱人声的高频。此时也检查障碍边缘。
-        boolean mostlyClear = next.gain() > .60f && next.gain() * next.highGain() > .40f;
-        if (!BiliConfig.speakerDiffractionEnabled || mostlyClear
+        if (!BiliConfig.speakerDiffractionEnabled || mostlyClear(next)
                 || speaker.getCenter().distanceToSqr(listener) > SpeakerDiffractionSearch.RANGE * SpeakerDiffractionSearch.RANGE) {
             search = null;
             detour = null;
@@ -46,6 +48,16 @@ public final class WorldSpeakerAcoustics {
             transitionStart = now;
         }
         return true;
+    }
+
+    /** 分组复用最近一次几何采样，避免把未采样或快速移动后的音箱归入直通组。 */
+    public @Nullable SpeakerTransmission sampledTransmission(Vec3 ear) {
+        var sample = roomSample;
+        return sample != null && sample.ear().distanceToSqr(ear) <= 4 ? sample.transmission() : null;
+    }
+
+    static boolean mostlyClear(SpeakerTransmission transmission) {
+        return transmission.gain() > .60f && transmission.gain() * transmission.highGain() > .40f;
     }
 
     /** 接受调度器的一份预算，和直达声的独立复查周期共存。 */
@@ -82,6 +94,7 @@ public final class WorldSpeakerAcoustics {
     /** 关闭效果或停止输出时丢弃旧房间的采样。 */
     public void reset() {
         previous = target = SpeakerTransmission.CLEAR;
+        roomSample = null;
         nextProbe = Long.MIN_VALUE;
         search = null;
         detour = null;

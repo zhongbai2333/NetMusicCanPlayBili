@@ -24,32 +24,47 @@ import static net.minecraft.commands.Commands.argument;
 /** 用于管理/审计当前模组播放源的服务端命令。 */
 public final class NetMusicBiliServerCommands {
     private static final Logger LOGGER = LogUtils.getLogger();
-    public static final String ROOT_COMMAND = "netmusicbiliserver";
-    public static final String SHORT_ROOT_COMMAND = "ncpbs";
+    public static final String ROOT_COMMAND = "ncpbs";
 
     private NetMusicBiliServerCommands() {
     }
 
     public static void onRegisterCommands(RegisterCommandsEvent event) {
         CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
-        dispatcher.register(serverRoot(ROOT_COMMAND));
-        dispatcher.register(serverRoot(SHORT_ROOT_COMMAND));
-        LOGGER.info("Registered server commands /{} and /{}", ROOT_COMMAND, SHORT_ROOT_COMMAND);
+        dispatcher.register(serverRoot(dispatcher));
+        LOGGER.info("Registered server commands /{}", ROOT_COMMAND);
     }
 
-    private static LiteralArgumentBuilder<CommandSourceStack> serverRoot(String name) {
-        return literal(name)
-                .then(literal("sources")
+    private static LiteralArgumentBuilder<CommandSourceStack> serverRoot(CommandDispatcher<CommandSourceStack> dispatcher) {
+        return literal(ROOT_COMMAND)
+                .executes(ctx -> listCommands(dispatcher, ctx.getSource()))
+                .then(literal("help").executes(ctx -> listCommands(dispatcher, ctx.getSource())))
+                .then(sourcesCommands())
+                .then(whitelistCommands());
+    }
+
+    private static int listCommands(CommandDispatcher<CommandSourceStack> dispatcher, CommandSourceStack source) {
+        var root = dispatcher.getRoot().getChild(ROOT_COMMAND);
+        int listed = 0;
+        for (var entry : dispatcher.getSmartUsage(root, source).entrySet()) {
+            if (entry.getKey().getName().equals("help")) continue;
+            source.sendSuccess(() -> Component.literal("/" + ROOT_COMMAND + " " + entry.getValue()), false);
+            listed++;
+        }
+        if (listed == 0) source.sendFailure(Component.translatable("commands.help.failed"));
+        return listed;
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> sourcesCommands() {
+        return literal("sources")
                 .requires(NetMusicBiliServerCommands::canAuditSources)
-                        .then(literal("limit")
-                                .then(argument("count", integer(1, 100))
-                                        .executes(ctx -> listSources(ctx.getSource(), getInteger(ctx, "count")))))
-                        .executes(ctx -> listSources(ctx.getSource())))
-                .then(literal("pad")
-                .requires(NetMusicBiliServerCommands::canRefreshPad)
-                .then(literal("refresh")
-                    .executes(ctx -> refreshPadServerState(ctx.getSource()))))
-                .then(literal("whitelist")
+                .executes(ctx -> listSources(ctx.getSource()))
+                .then(literal("limit").then(argument("count", integer(1, 100))
+                        .executes(ctx -> listSources(ctx.getSource(), getInteger(ctx, "count")))));
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> whitelistCommands() {
+        return literal("whitelist")
                 .requires(NetMusicBiliServerCommands::canManageWhitelist)
                         .then(literal("add")
                                 .then(argument("idOrLink", StringArgumentType.greedyString())
@@ -72,21 +87,11 @@ public final class NetMusicBiliServerCommands {
                         .then(literal("export")
                                 .executes(ctx -> exportWhitelist(ctx.getSource())))
                         .then(literal("review")
-                                .executes(ctx -> openWhitelistReview(ctx.getSource()))));
-    }
-
-    private static int refreshPadServerState(CommandSourceStack source) {
-        source.sendSuccess(() -> Component.literal("Pad服务端临时状态已刷新。客户端地图缓存请使用 /ncpbc pad cache refresh。")
-                .withStyle(ChatFormatting.GREEN), true);
-        return 1;
+                                .executes(ctx -> openWhitelistReview(ctx.getSource())));
     }
 
     private static boolean canAuditSources(CommandSourceStack source) {
         return NetMusicPermissions.has(source, NetMusicPermissions.AUDIT_SOURCES);
-    }
-
-    private static boolean canRefreshPad(CommandSourceStack source) {
-        return NetMusicPermissions.has(source, NetMusicPermissions.PAD_REFRESH);
     }
 
     public static boolean canManageWhitelist(CommandSourceStack source) {

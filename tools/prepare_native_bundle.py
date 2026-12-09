@@ -41,21 +41,21 @@ PLATFORM_FILES: dict[str, tuple[str, ...]] = {
     ),
 }
 
-CURRENT_RELEASE = "media-min-v51"
-FFMPEG_SOURCE_COMMIT = "8bbc4a88ae9d6681ab032d39dac9130299d23f89"
-FFMPEG_UPSTREAM_BASE = "b43823c32ee7dced4a6775a842af9e9360009dd5"
+CURRENT_RELEASE = "media-min-v52"
+FFMPEG_SOURCE_COMMIT = "ceb7c16cd18b3d74b8329bde3351aea2f475be77"
+FFMPEG_UPSTREAM_BASE = "71c745d4a118b31ed2fc1546805b30c273ca7081"
 FFMPEG_RUNTIME_VERSIONS = {
-    "linux-arm64": "git-2026-12-03-8bbc4a8",
-    "linux-x86_64": "git-2026-12-03-8bbc4a8",
-    "macos-arm64": "git-2026-12-03-8bbc4a8",
-    "macos-x86_64": "git-2026-12-03-8bbc4a8",
+    "linux-arm64": "git-2026-12-10-ceb7c16",
+    "linux-x86_64": "git-2026-12-10-ceb7c16",
+    "macos-arm64": "git-2026-12-10-ceb7c16",
+    "macos-x86_64": "git-2026-12-10-ceb7c16",
     "windows-arm64": "9.1.git",
     "windows-x86_64": "9.1.git",
 }
 FFMPEG_SOURCE_FILES = {
     "COPYING.LGPLv2.1": "246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30",
     ".github/workflows/build.yml": "b983dcdbc1e64da68cef37059fe2f5e21a68bab4b71c67f09b5f59923b434a6a",
-    "configure": "d6402f138edae143b0d7dd2d13c1e698309f90b08744b13739e751fe4cce435c",
+    "configure": "a61400874c3460f64a3db0d2f0f5be4a7a61d8fb9e4b97bade06e01b5ba880bd",
     "libavcodec/allcodecs.c": "cc1cb7516b891450c2fcc61ea3543cb5a511654e6757ad19e59c6d462a6f3e1d",
     "eac3_jni.c": "e67a454a35460b4a0e358d3f03f03c6caad3562faafb6bf91b0b6ff0c1217d8b",
     "video_jni.c": "550ddc8a6ffd27270ae4d5b1034e40d0c823843c0fba51c997419b01d328d491",

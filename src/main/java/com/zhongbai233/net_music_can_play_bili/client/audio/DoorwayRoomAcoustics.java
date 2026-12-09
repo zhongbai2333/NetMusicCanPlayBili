@@ -4,6 +4,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -131,6 +132,9 @@ final class DoorwayRoomAcoustics {
     }
 
     Vec3 direction() { return direction; }
+
+    /** 这里只返回本刻已经过几何复核的开口。 */
+    @Nullable SpeakerDiffraction validatedOpening() { return active; }
 
     void invalidate(LevelReader level, int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
         if (world != level || inside == null) return;

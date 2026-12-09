@@ -40,6 +40,7 @@ public final class BiliConfig {
     public static volatile boolean speakerBassManagementEnabled;
     /** 由听者附近几何和材质控制的晚期混响。 */
     public static volatile boolean speakerReverbEnabled = true;
+    public static volatile boolean speakerLearnedReverbEnabled;
     public static volatile int dolbyMaxObjectSources = 64;
     public static volatile double stereoCrossfeed = 0.16;
     /** 可手动粘贴浏览器 navigator.userAgent，用于规避 B站 CDN 对旧 UA/异常 UA 的风控。 */
@@ -117,6 +118,7 @@ public final class BiliConfig {
             speakerDiffractionEnabled = !root.has("speakerDiffractionEnabled") || root.get("speakerDiffractionEnabled").getAsBoolean();
             speakerBassManagementEnabled = root.has("speakerBassManagementEnabled") && root.get("speakerBassManagementEnabled").getAsBoolean();
             speakerReverbEnabled = !root.has("speakerReverbEnabled") || root.get("speakerReverbEnabled").getAsBoolean();
+            speakerLearnedReverbEnabled = root.has("speakerLearnedReverbEnabled") && root.get("speakerLearnedReverbEnabled").getAsBoolean();
             speakerReflectionsEnabled = !root.has("speakerReflectionsEnabled")
                     || root.get("speakerReflectionsEnabled").getAsBoolean();
             int paths = root.has("speakerReflectionBudget") ? root.get("speakerReflectionBudget").getAsInt() : 0;
@@ -268,6 +270,7 @@ public final class BiliConfig {
         root.addProperty("speakerDiffractionEnabled", speakerDiffractionEnabled);
         root.addProperty("speakerBassManagementEnabled", speakerBassManagementEnabled);
         root.addProperty("speakerReverbEnabled", speakerReverbEnabled);
+        root.addProperty("speakerLearnedReverbEnabled", speakerLearnedReverbEnabled);
         root.addProperty("dolbyMaxObjectSources", dolbyMaxObjectSources());
         root.addProperty("stereoCrossfeed", stereoCrossfeed);
         root.addProperty("userAgent", BiliConfig.userAgent != null ? BiliConfig.userAgent : "");

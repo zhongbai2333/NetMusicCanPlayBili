@@ -59,6 +59,7 @@ public class ClientAudioOutputRegistry {
     private static final ConcurrentMap<BlockPos, SpeakerAudioRelay> RELAYS = new ConcurrentHashMap<>();
     private static final ListenerRoomAcoustics ROOM = new ListenerRoomAcoustics();
     private static final SpeakerReverbBus ROOM_BUS = new SpeakerReverbBus();
+    private static final LearnedRoomReverb LEARNED_ROOM = new LearnedRoomReverb();
     private static final DoorwayRoomAcoustics DOORWAY = new DoorwayRoomAcoustics();
     private static final SpeakerReverbBus DOORWAY_BUS = new SpeakerReverbBus(1);
     private static ClientLevel monitoredLevel;
@@ -179,6 +180,7 @@ public class ClientAudioOutputRegistry {
         Runnable invalidate = () -> {
             REFLECTIONS.invalidate(level, minX, minY, minZ, maxX, maxY, maxZ);
             DOORWAY.invalidate(level, minX, minY, minZ, maxX, maxY, maxZ);
+            if (level == monitoredLevel) LEARNED_ROOM.invalidate(minX, minY, minZ, maxX, maxY, maxZ);
         };
         if (client.isSameThread()) invalidate.run();
         else client.execute(invalidate);
@@ -241,6 +243,9 @@ public class ClientAudioOutputRegistry {
             }
             DOORWAY_BUS.update(DOORWAY.tick(listener, now));
             for (var relay : RELAYS.values()) relay.updateDoorwaySend(DOORWAY.sendFor(relay.diffractionPath()));
+            if (BiliConfig.speakerLearnedReverbEnabled)
+                LEARNED_ROOM.tick(level, listener, currentListener, now, RELAYS, DOORWAY.validatedOpening());
+            else LEARNED_ROOM.clear();
         }
         int demand = REFLECTIONS.demand, audible = REFLECTIONS.playing;
         if (!BiliConfig.speakerReflectionsEnabled && BiliConfig.speakerDiffractionEnabled) {
@@ -256,9 +261,22 @@ public class ClientAudioOutputRegistry {
     private static void clearRooms() {
         ROOM.clear();
         DOORWAY.clear();
+        LEARNED_ROOM.clear();
         ROOM_BUS.update(SpeakerRoomResponse.OPEN);
         DOORWAY_BUS.update(SpeakerRoomResponse.OPEN);
     }
+
+    /** 试听时查看当前设备上已绑定的音箱和卷积槽数。 */
+    public static int learnedRoomSpeakers() { return LEARNED_ROOM.activeSpeakers(); }
+
+    public static int learnedRoomGroups() { return LEARNED_ROOM.activeGroups(); }
+
+    /** 调试面板使用当次客户端刻冻结的快照。 */
+    public static LearnedRoomHudSnapshot learnedRoomHud() { return LEARNED_ROOM.hud(); }
+
+    public static void setLearnedRoomHudEnabled(boolean enabled) { LEARNED_ROOM.setHudEnabled(enabled); }
+
+    public static boolean learnedRoomHudEnabled() { return LEARNED_ROOM.hudEnabled(); }
 
     static Vec3 listenerPan(Vec3 direction, Vec3 right, Vec3 up, Vec3 forward) {
         return new Vec3(direction.dot(right), direction.dot(up), direction.dot(forward)).scale(.92);

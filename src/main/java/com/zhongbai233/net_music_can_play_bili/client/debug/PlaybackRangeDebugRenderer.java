@@ -190,7 +190,7 @@ public final class PlaybackRangeDebugRenderer {
         }
         if (hasOverflow) {
             String overflow = "还有 " + (entries.size() - visibleCards)
-                    + " 项，使用 /ncpbc debug playback audio dump 查看详情";
+                    + " 项，使用 /ncpbc debug audio dump 查看详情";
             drawWrapped(graphics, font::width, font, overflow, left + PANEL_PADDING,
                     top + panelHeight - 9, innerWidth, TEXT_SECONDARY, 9, 1);
         }

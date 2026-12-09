@@ -92,12 +92,12 @@ class NetMusicPermissionsProductionTest {
     void registeredBrigadierRootsUseRealPermissionEntryPoints(PermissionLevel rank, boolean opTwo, boolean opFour) {
         when(server.getProfilePermissions(any(NameAndId.class))).thenReturn(LevelBasedPermissionSet.forLevel(rank));
         var dispatcher = commandDispatcher();
-        for (String rootName : new String[] {"netmusicbiliserver", "ncpbs"}) {
-            var root = dispatcher.getRoot().getChild(rootName); assertNotNull(root);
-            assertEquals(opTwo, root.getChild("sources").canUse(source));
-            assertEquals(opTwo, root.getChild("pad").canUse(source));
-            assertEquals(opFour, root.getChild("whitelist").canUse(source));
-        }
+        var root = dispatcher.getRoot().getChild("ncpbs");
+        assertNotNull(root);
+        assertNull(dispatcher.getRoot().getChild("netmusicbiliserver"));
+        assertNull(root.getChild("pad"));
+        assertEquals(opTwo, root.getChild("sources").canUse(source));
+        assertEquals(opFour, root.getChild("whitelist").canUse(source));
     }
 
     @Test void deniedWhitelistMutationCannotExecuteThroughActualDispatcher() {
@@ -106,6 +106,15 @@ class NetMusicPermissionsProductionTest {
                 () -> dispatcher.execute("ncpbs whitelist add BV1xx411c7mD", source));
         verify(source, never()).sendSuccess(any(), anyBoolean());
         verify(source, never()).sendFailure(any());
+    }
+
+    @ParameterizedTest @CsvSource({"ALL,0", "GAMEMASTERS,1", "OWNERS,2"})
+    void helpListsOnlyTheCommandsAllowedForThatSource(PermissionLevel rank, int count) throws CommandSyntaxException {
+        when(server.getProfilePermissions(any(NameAndId.class))).thenReturn(LevelBasedPermissionSet.forLevel(rank));
+        var dispatcher = commandDispatcher();
+        assertEquals(count, dispatcher.execute("ncpbs help", source));
+        verify(source, times(count)).sendSuccess(any(), anyBoolean());
+        verify(source, times(count == 0 ? 1 : 0)).sendFailure(any());
     }
 
     private CommandDispatcher<CommandSourceStack> commandDispatcher() {

@@ -6,7 +6,8 @@ import java.util.Arrays;
 
 /** 从耳位分批采集自由程、表面能量损失和向室外逃逸的比例，所有实体音箱共享同一次采样。 */
 final class ListenerRoomAcoustics {
-    private static final int DIRECTIONS = 32;
+    /** 一轮采样覆盖的耳位方向数。 */
+    private final int directions;
     private LevelReader world;
     private Vec3 ear, point, direction;
     private int ray, bounce, returns, flights;
@@ -18,6 +19,16 @@ final class ListenerRoomAcoustics {
     private boolean sampled;
     private SpeakerRoomResponse response = SpeakerRoomResponse.OPEN;
 
+    /** 使用客户端生产环境的方向预算。 */
+    ListenerRoomAcoustics() {
+        this(32);
+    }
+
+    /** 在对照实验中使用另一方向预算，沿用相同的几何、能量衰减与混响参数计算。 */
+    ListenerRoomAcoustics(int directions) {
+        this.directions = directions;
+    }
+
     SpeakerRoomResponse tick(LevelReader level, Vec3 listener, long now) {
         return tick(level, listener, now, 16);
     }
@@ -28,15 +39,15 @@ final class ListenerRoomAcoustics {
             world = level;
             start(listener);
         }
-        if (ray >= DIRECTIONS) {
+        if (ray >= directions) {
             if (now < nextSweep) return response;
             start(listener);
         }
         var geometry = new AcousticGeometry(level);
-        for (int i = 0; i < rayBudget && ray < DIRECTIONS; i++) {
+        for (int i = 0; i < rayBudget && ray < directions; i++) {
             if (bounce == 0) {
                 point = ear;
-                direction = sphere(ray, DIRECTIONS);
+                direction = sphere(ray, directions);
                 low = mid = high = 1;
                 traveled = earlyDiffuse = 0;
             }
@@ -94,9 +105,9 @@ final class ListenerRoomAcoustics {
             }
             point = hit.point().relative(hit.normal(), .006);
         }
-        if (ray == DIRECTIONS) {
+        if (ray == directions) {
             double meanFlight = returns == 0 ? 0 : distance / returns;
-            float wet = (float) (.42 * Math.sqrt(lateEnergy / (DIRECTIONS * 4)));
+            float wet = (float) (.42 * Math.sqrt(lateEnergy / (directions * 4)));
             var observed = wet < .012 ? SpeakerRoomResponse.OPEN : new SpeakerRoomResponse(
                     decay(0, meanFlight, retainedLow), decay(1, meanFlight, retainedMid), decay(2, meanFlight, retainedHigh),
                     (float) Math.clamp(2 * meanFlight / SpeakerReflection.SOUND_SPEED, .008, .09), wet);
@@ -122,7 +133,7 @@ final class ListenerRoomAcoustics {
         double sumX = 0, sumY = 0, sumXX = 0, sumXY = 0, first = 0, last = 0;
         int count = 0;
         for (int i = 1; i < observed.length; i++) {
-            if (observed[i] < DIRECTIONS * .8 || energy[band][i] <= 0) break;
+            if (observed[i] < directions * .8 || energy[band][i] <= 0) break;
             double db = 10 * Math.log10(energy[band][i] / observed[i]);
             if (db > -2) continue;
             if (db < -25) break;

@@ -5,6 +5,7 @@ import com.zhongbai233.net_music_can_play_bili.media.audio.AudioUtils;
 import com.zhongbai233.net_music_can_play_bili.media.audio.SeatCalibration;
 import com.zhongbai233.net_music_can_play_bili.media.audio.SpeakerReverbBus;
 import com.zhongbai233.net_music_can_play_bili.media.audio.AudioPlaybackRange;
+import com.zhongbai233.net_music_can_play_bili.media.audio.LearnedRoomSend;
 
 import com.zhongbai233.net_music_can_play_bili.media.sync.PlaybackApproachPredictor;
 import com.zhongbai233.net_music_can_play_bili.media.sync.PlaybackPresentationEnvelope;
@@ -52,6 +53,7 @@ public class SpeakerAudioRelay {
     private volatile float[] speakerPos;
     private WorldSpeakerAcoustics acoustics;
     private SpeakerReverbBus roomBus, doorwayBus;
+    private volatile LearnedRoomSend learnedRoomSend;
     private float doorwaySend;
     private BlockPos physicalSpeaker;
     private Vec3 sourceCenter;
@@ -234,6 +236,19 @@ public class SpeakerAudioRelay {
 
     public void setRoomBus(SpeakerReverbBus bus) {
         roomBus = bus;
+    }
+
+    /** 客户端刻一次发布共享槽和这个音箱的发送电平。 */
+    public void setLearnedRoomSend(@Nullable LearnedRoomSend send) { learnedRoomSend = send; }
+
+    /** 复用直达声探测供实验混响分组。 */
+    public @Nullable SpeakerTransmission sampledRoomTransmission(Vec3 ear) {
+        return acoustics == null ? null : acoustics.sampledTransmission(ear);
+    }
+
+    /** 低音炮保留独立的反射和绕射设置。 */
+    public boolean canProbeLearnedRoom(float[] listenerPos) {
+        return channelIndex != SpeakerBlockEntity.CH_LFE && isStarted() && canProbeAcoustics(listenerPos);
     }
 
     /** 注册本地共用的相邻影厅效果槽。 */
@@ -492,8 +507,10 @@ public class SpeakerAudioRelay {
             boolean reverb = channelIndex != SpeakerBlockEntity.CH_LFE
                     && BiliConfig.speakerOcclusionEnabled && BiliConfig.speakerReverbEnabled;
             float distanceSend = AudioPlaybackRange.roomSendRatio(meters);
+            var learned = reverb && BiliConfig.speakerLearnedReverbEnabled ? learnedRoomSend : null;
             sa.setSpeakerMix(g, transmission, reverb ? roomBus : null, roomCoupling * distanceSend,
-                    reverb && BiliConfig.speakerDiffractionEnabled ? doorwayBus : null, doorwaySend * distanceSend);
+                    reverb && BiliConfig.speakerDiffractionEnabled ? doorwayBus : null, doorwaySend * distanceSend,
+                    learned == null ? null : learned.bus(), learned == null ? 0 : learned.gain());
             if (SpeakerRayDebug.isRecording()) SpeakerRayDebug.publishDiffraction(physicalSpeaker, detour);
         } else {
             sa.updatePositions(new float[][] { MONO_POS }, new float[0][0], listenerPos, forward(speakerPos, listenerPos));

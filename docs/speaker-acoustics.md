@@ -17,7 +17,7 @@
 
 ### 80 Hz 影院分频（可选）
 
-- 客户端命令 `/ncpbc acoustics crossover on|off` 切换本机影院分频，新装与旧配置默认关闭并随客户端设置保存。
+- 客户端命令 `/ncpbc audio crossover on|off` 切换本机影院分频，新装与旧配置默认关闭并随客户端设置保存。
 - 每个播放源独立检查可听的实体主箱与低音炮：两者齐备时，在完成声床分配和对象混音后，对主箱节目做 80 Hz 四阶 Linkwitz–Riley 分频，高频送主箱，低频与同一来源的原生 LFE 一并送低音炮；5.1/7.1 独立 LFE 保持自身电平，单声道和立体声切换到重定向低音。
 - 若该音源没有低音炮，或低音炮被静音、拆除、离开范围，主箱自动使用全频。每个物理输出仍独立套用各自的距离、座位电平和延时补偿。
 
@@ -103,7 +103,7 @@
 
 ### 调试命令与回归测试
 
-游戏内可用 `/ncpbc acoustics [on|off]`、`/ncpbc acoustics reflections [on|off|budget auto|<8-96>]`、`/ncpbc acoustics diffraction [on|off]`、`/ncpbc acoustics reverb [on|off]`、`/ncpbc acoustics crossover [on|off]`、`/ncpbc acoustics monitor` 及 `/ncpbc acoustics debug [on|off|freeze]` 分层对比与排查。
+游戏内可用 `/ncpbc audio acoustics [on|off]`、`/ncpbc audio reflections [on|off|budget auto|<8-96>]`、`/ncpbc audio diffraction [on|off]`、`/ncpbc audio reverb [on|off]`、`/ncpbc audio crossover [on|off]`、`/ncpbc audio monitor` 及 `/ncpbc audio rays [on|off|freeze]` 分层对比与排查。
 
 自动化回归覆盖几何搜索、材质与门洞混响、原生双声道回环、80 Hz 分频、负载自适配及座位校准：
 

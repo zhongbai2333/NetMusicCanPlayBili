@@ -172,7 +172,7 @@ NetMusic 自带的广播喇叭也仍然支持：在地址输入框中填写 `liv
 | `compatibility` | 只尝试一次最高 AV1 硬解，随后直接 H.264，不用软件 AV1 |
 | `h264` | 完全禁用 AV1 候选，用于老设备和问题定位 |
 
-无法识别或空白的值会回到 `auto`。当前 `media-min-v51` 发布包不包含 dav1d/libaom 软件 AV1 decoder；
+无法识别或空白的值会回到 `auto`。当前 `media-min-v52` 发布包不包含 dav1d/libaom 软件 AV1 decoder；
 `auto` 和 `prefer-av1` 当前都优先尝试代表性 AV1 硬解候选，失败后回退 H.264。所有模式都拒绝 HEVC/H.265。
 
 AV1 首帧成功后还会进行五秒有效播放观测；暂停或离屏等待不计入窗口。如果解码 FPS 持续低于目标的 80%，或
@@ -204,7 +204,7 @@ playurl 的 H.264 后备时只显示明确提示，不会刷新接口或无限�
 
 默认设置下，播放普通立体声歌曲时，低音炮从左右声道提取 80 Hz 附近及以下的低音，左右主音箱仍播放全频音乐。播放带独立低频效果声道的 5.1 或 7.1 影片时，低音炮直接使用影片的 LFE 声轨。
 
-有低音炮的影院，可输入 `/ncpbc acoustics crossover on`。同一音源的可听主箱和低音炮会在 80 Hz 分频，电影原有的 LFE 也送往低音炮。移走或静音低音炮，主箱自动恢复全频。换了低音炮位置，可在参考座重新校准并选择「对齐到达时间」。分频默认关闭，输入 `/ncpbc acoustics crossover off` 可恢复原设置。此开关保存在自己的客户端。
+有低音炮的影院，可输入 `/ncpbc audio crossover on`。同一音源的可听主箱和低音炮会在 80 Hz 分频，电影原有的 LFE 也送往低音炮。移走或静音低音炮，主箱自动恢复全频。换了低音炮位置，可在参考座重新校准并选择「对齐到达时间」。分频默认关闭，输入 `/ncpbc audio crossover off` 可恢复原设置。此开关保存在自己的客户端。
 
 低音炮播放独立 LFE 或分频得到的低音。它会产生随距离和房间几何变化的直达声、绕射和墙面反射。其余声道还会激发房间的晚期混响。
 
@@ -212,23 +212,23 @@ playurl 的 H.264 后备时只显示明确提示，不会刷新接口或无限�
 
 一个配方产出两个音响。正面左下角的指示灯会随绑定音源的播放而亮起。
 
-实体音响默认会受墙和门的遮挡。隔墙听时声音会变轻，高频比低音衰减得更多。可以站在两只播放同一段音乐的音响前，只关上其中一侧的门来试听。输入客户端命令 `/ncpbc acoustics off` 或 `/ncpbc acoustics on` 可在播放中切换，单独输入 `/ncpbc acoustics` 可查看状态。此设置只影响自己的实体音响听感。
+实体音响默认会受墙和门的遮挡。隔墙听时声音会变轻，高频比低音衰减得更多。可以站在两只播放同一段音乐的音响前，只关上其中一侧的门来试听。输入客户端命令 `/ncpbc audio acoustics off` 或 `/ncpbc audio acoustics on` 可在播放中切换，单独输入 `/ncpbc audio acoustics` 可查看状态。此设置只影响自己的实体音响听感。
 
-把音响放在山顶，走到山脚让坡肩遮住它。只要坡顶或侧边有可验证的空气路径，低音仍能从那个方向绕过来，高频会弱一些。走进封闭的石室后，这条绕行声会消失。输入 `/ncpbc acoustics diffraction off` 和 `/ncpbc acoustics diffraction on` 可以原地对比。客户端在 256 格内检查整段直达路径，超过这个距离时检查两端各 48 格。所有查询只读已加载区块。
+把音响放在山顶，走到山脚让坡肩遮住它。只要坡顶或侧边有可验证的空气路径，低音仍能从那个方向绕过来，高频会弱一些。走进封闭的石室后，这条绕行声会消失。输入 `/ncpbc audio diffraction off` 和 `/ncpbc audio diffraction on` 可以原地对比。客户端在 256 格内检查整段直达路径，超过这个距离时检查两端各 48 格。所有查询只读已加载区块。
 
-面向一只正在播放的音响，在右边几格外砌一面石墙，鼓点会从右前方多传来一声很短的反射。把墙移远，两声的间隔会拉长。同位置换羊毛，反射会变轻、变闷。室外的石地也能反射，走进有低顶的房间，头顶还会多一条路径。输入 `/ncpbc acoustics reflections off` 和 `/ncpbc acoustics reflections on` 可以在同一段音乐中对照试听。
+面向一只正在播放的音响，在右边几格外砌一面石墙，鼓点会从右前方多传来一声很短的反射。把墙移远，两声的间隔会拉长。同位置换羊毛，反射会变轻、变闷。室外的石地也能反射，走进有低顶的房间，头顶还会多一条路径。输入 `/ncpbc audio reflections off` 和 `/ncpbc audio reflections on` 可以在同一段音乐中对照试听。
 
 两面侧墙互相垂直时，声音还可能在墙角连续反射两次。挖掉任意一个命中点，这条路径就会消失。每台音响最多同时贡献两条侧墙、各一条地面和顶面的一次反射，以及一条墙角二次反射。每条反射折线最长 32 格。反射和绕射共用本机的辅助声路预算。客户端根据即将播放的声道和到耳强度分配反射，方向接近的弱反射可以共用一个空间声源，每条路径仍保留各自的延迟和音色。原地转头会沿用已验证的房间几何。走动时，反射点会沿墙面移动，经过接缝时按新方块的材质出声。拆墙、封门或走近新墙面后，客户端会重新核实声路。
 
-自动档从 96 路开始，在当前房间有足够反射或绕射时试播。持续过载会逐档减至 72、48、32、16 或 8 路，有余量且场景需要更多声路时再试升。输入 `/ncpbc acoustics monitor` 查看当前上限、上一秒平均实播条数、候选峰值、开销和最近的压力来源。小房间可能只有几条可播。输入 `/ncpbc acoustics reflections budget 48` 可手动固定 48 路，`/ncpbc acoustics reflections budget auto` 可恢复自动探测。定格调试会分别列出分配路径、实播反射和反射输出方向的数量。
+自动档从 96 路开始，在当前房间有足够反射或绕射时试播。持续过载会逐档减至 72、48、32、16 或 8 路，有余量且场景需要更多声路时再试升。输入 `/ncpbc audio monitor` 查看当前上限、上一秒平均实播条数、候选峰值、开销和最近的压力来源。小房间可能只有几条可播。输入 `/ncpbc audio reflections budget 48` 可手动固定 48 路，`/ncpbc audio reflections budget auto` 可恢复自动探测。定格调试会分别列出分配路径、实播反射和反射输出方向的数量。
 
-想听房间的尾音，可以在封闭石厅里播放人声或鼓点，依次站到音箱正前方约 2、8、16 格。近处的起音更突出，越往后排，房间尾音相对越明显。再把内壁换成羊毛，比较相同座位上的尾音。在同样大小的房间里，石屋的余响更长，羊毛屋的高音先消退。走到露天平地，房间尾音也会逐渐消失。用 `/ncpbc acoustics reverb off` 和 `/ncpbc acoustics reverb on` 单独试听这一层。晚期混响需要设备支持 OpenAL EFX 的 EAXReverb 效果。
+想听房间的尾音，可以在封闭石厅里播放人声或鼓点，依次站到音箱正前方约 2、8、16 格。近处的起音更突出，越往后排，房间尾音相对越明显。再把内壁换成羊毛，比较相同座位上的尾音。在同样大小的房间里，石屋的余响更长，羊毛屋的高音先消退。走到露天平地，房间尾音也会逐渐消失。用 `/ncpbc audio reverb off` 和 `/ncpbc audio reverb on` 单独试听这一层。晚期混响需要设备支持 OpenAL EFX 的 EAXReverb 效果。
 
-在正在播放的实体音响旁输入 `/ncpbc acoustics debug on`，可以看到听音位置到每只音响的三条采样射线。青色细线表示通畅，橙色粗线和两端的点标出射线实际穿入、穿出方块的位置。绿色折线表示绕行的声音，折点落在绕过的边缘。远距离中间跳过的部分、未加载区块和达到衰减上限后未检查的部分都会留空。
+在正在播放的实体音响旁输入 `/ncpbc audio rays on`，可以看到听音位置到每只音响的三条采样射线。青色细线表示通畅，橙色粗线和两端的点标出射线实际穿入、穿出方块的位置。绿色折线表示绕行的声音，折点落在绕过的边缘。远距离中间跳过的部分、未加载区块和达到衰减上限后未检查的部分都会留空。
 
 在影厅的一侧留门，站到隔墙后的走廊。如果听得到绕射声，影厅的尾音也可以从同一扇门传来，转头时听到的左右方向会跟着变化。堵住门洞，厅内尾音渐隐，走廊仍有自己的余响。这个效果取一个相邻空间，设备需要支持第二路 EFX 发送。
 
-想看清实际路径，输入 `/ncpbc acoustics debug freeze` 定格，再走到侧面观察。白点标出当时的听音位置，声音仍随你移动。紫线上的一个菱形标出一次反射点，粉线上的两个菱形按声音经过的顺序连起两面墙。聊天栏会列出反射候选数、分配名额、实际播放条数和绕射条数。定格标签会显示材质、相对直达声的延迟，以及低、中、高三个频段各自保留的振幅。`/ncpbc acoustics debug on` 恢复实时显示，`/ncpbc acoustics debug off` 关闭显示。调试只对自己可见，离开当前世界后自动关闭。
+想看清实际路径，输入 `/ncpbc audio rays freeze` 定格，再走到侧面观察。白点标出当时的听音位置，声音仍随你移动。紫线上的一个菱形标出一次反射点，粉线上的两个菱形按声音经过的顺序连起两面墙。聊天栏会列出反射候选数、分配名额、实际播放条数和绕射条数。定格标签会显示材质、相对直达声的延迟，以及低、中、高三个频段各自保留的振幅。`/ncpbc audio rays on` 恢复实时显示，`/ncpbc audio rays off` 关闭显示。调试只对自己可见，离开当前世界后自动关闭。
 
 ### 中控台
 
@@ -364,30 +364,34 @@ Pad 最多保存 64 个媒体和 128 个点位，点位触发半径可设为 1�
 
 ## 常用客户端命令
 
-客户端命令不需要服务器 OP 权限。完整命令名为 `/netmusicbiliclient`，可使用短别名 `/ncpbc`。
+客户端命令不需要服务器 OP 权限。客户端命令入口为 `/ncpbc`。
 
 | 命令 | 用途 |
 | --- | --- |
+| `/ncpbc help`、`/ncpbc help audio` | 查看客户端命令分组，或查看音频组的用法 |
 | `/ncpbc status` | 查看媒体解析、编码和播放诊断信息 |
-| `/ncpbc acoustics`、`on`、`off` | 查看本地音响声学状态，或切换总开关 |
-| `/ncpbc acoustics reflections on`、`off` | 单独切换地面、顶面和墙面的反射，便于试听 |
-| `/ncpbc acoustics monitor` | 查看本地负载、当前预算、需求量和实际播放量 |
-| `/ncpbc acoustics reflections budget auto`、`budget 48` | 从 96 路自动试档，或手动固定 8～96 路的反射与绕射总预算 |
-| `/ncpbc acoustics diffraction on`、`off` | 单独切换绕过坡肩和障碍物边缘的声音 |
-| `/ncpbc acoustics reverb on`、`off` | 切换本地房间和相邻影厅的晚期混响 |
-| `/ncpbc acoustics crossover on`、`off` | 启用或关闭本机实体主箱和低音炮的 80 Hz 分频 |
-| `/ncpbc acoustics debug on`、`off`、`freeze` | 实时显示、关闭或定格直达、穿透、绕射与反射路径 |
+| `/ncpbc audio acoustics`、`on`、`off` | 查看本地音响声学状态，或切换总开关 |
+| `/ncpbc audio reflections on`、`off` | 单独切换地面、顶面和墙面的反射，便于试听 |
+| `/ncpbc audio monitor` | 查看本地负载、当前预算、需求量和实际播放量 |
+| `/ncpbc audio reflections budget auto`、`budget 48` | 从 96 路自动试档，或手动固定 8～96 路的反射与绕射总预算 |
+| `/ncpbc audio diffraction on`、`off` | 单独切换绕过坡肩和障碍物边缘的声音 |
+| `/ncpbc audio reverb on`、`off` | 切换本地房间和相邻影厅的晚期混响 |
+| `/ncpbc audio mlp on`、`off` | 切换 MLP 混响 |
+| `/ncpbc audio hud on`、`neurons`、`3d`、`off` | 切换声学面板、神经元热图或三维网络展示，或关闭 HUD |
+| `/ncpbc audio crossover on`、`off` | 启用或关闭本机实体主箱和低音炮的 80 Hz 分频 |
+| `/ncpbc audio rays on`、`off`、`freeze` | 实时显示、关闭或定格直达、穿透、绕射与反射路径 |
 | `/ncpbc hologlass config` | 打开已佩戴全息眼镜的配置界面 |
 | `/ncpbc pad cache status` | 查看 Pad 地图缓存状态 |
 | `/ncpbc pad cache save` | 立即尝试保存 Pad 地图缓存 |
 | `/ncpbc pad cache refresh` | 清空并重新生成 Pad 地图缓存 |
-| `/ncpbc dolby joc on` | 开启 Dolby JOC 对象音频 |
-| `/ncpbc dolby joc off` | 关闭 Dolby JOC 对象音频 |
-| `/ncpbc dolby joc toggle` | 切换 Dolby JOC 对象音频 |
-| `/ncpbc dolby joc status` | 查看 Dolby JOC 状态 |
-| `/ncpbc dolby objects <0-64>` | 设置对象声源数量上限 |
+| `/ncpbc audio dolby joc on` | 开启 Dolby JOC 对象音频 |
+| `/ncpbc audio dolby joc off` | 关闭 Dolby JOC 对象音频 |
+| `/ncpbc audio dolby joc toggle` | 切换 Dolby JOC 对象音频 |
+| `/ncpbc audio dolby joc status` | 查看 Dolby JOC 状态 |
+| `/ncpbc audio dolby objects <0-64>` | 设置对象声源数量上限 |
 | `/ncpbc video status` | 查看视频会话与资源状态 |
-| `/ncpbc dolby source status` | 查看音频声源状态 |
+| `/ncpbc audio status` | 查看音频声源状态 |
+| `/ncpbc debug audio dump`、`/ncpbc debug video dump` | 查看音频或视频的详细调试信息 |
 
 ## 常见问题
 
@@ -476,10 +480,11 @@ Pad 最多保存 64 个媒体和 128 个点位，点位触发半径可设为 1�
 
 ## 服务器管理员附录
 
-完整服务端命令名为 `/netmusicbiliserver`，短别名为 `/ncpbs`。
+服务端命令入口为 `/ncpbs`。
 
 | 命令 | 默认权限 | 用途 |
 | --- | --- | --- |
+| `/ncpbs help` | 按当前权限显示 | 查看可用的服务端命令 |
 | `/ncpbs sources` | OP2 | 查看活跃媒体源 |
 | `/ncpbs sources limit <1-100>` | OP2 | 限制显示的媒体源数量 |
 | `/ncpbs whitelist add <BV/av/链接/live:直播间ID>` | OP4 | 添加链接白名单 |
@@ -489,12 +494,11 @@ Pad 最多保存 64 个媒体和 128 个点位，点位触发半径可设为 1�
 | `/ncpbs whitelist export` | OP4 | 由玩家导出白名单 CSV |
 | `/ncpbs whitelist review` | OP4 | 打开白名单审核界面 |
 
-`/ncpbs pad refresh` 目前保留为兼容入口，只返回提示，不执行服务端刷新。Pad 地图缓存故障请使用客户端的 `/ncpbc pad cache refresh`。
+Pad 地图缓存故障请使用客户端的 `/ncpbc pad cache refresh`。
 
 可供权限模组分配的节点：
 
 - `net_music_can_play_bili.audit.sources`
-- `net_music_can_play_bili.pad.refresh`
 - `net_music_can_play_bili.whitelist.manage`
 - `net_music_can_play_bili.control_console.admin`（中控台管理员；原版 OP2 及以上始终放行）
 
