@@ -35,7 +35,8 @@ class BiliConfigPersistenceTest {
         original = new Snapshot(BiliApiClient.sessdata, BiliApiClient.webCookie, BiliConfig.dolbyEnabled,
                 BiliConfig.dolbyJocEnabled, BiliConfig.dolbyMaxObjectSources, BiliConfig.stereoCrossfeed,
                 BiliConfig.userAgent, BiliConfig.rotateUserAgent, BiliConfig.speakerOcclusionEnabled,
-                BiliConfig.speakerReflectionsEnabled, BiliConfig.speakerDiffractionEnabled, BiliConfig.speakerReverbEnabled, BiliConfig.speakerReflectionBudget, BiliConfig.speakerBassManagementEnabled);
+                BiliConfig.speakerReflectionsEnabled, BiliConfig.speakerDiffractionEnabled, BiliConfig.speakerReverbEnabled,
+                BiliConfig.speakerLearnedReverbEnabled, BiliConfig.speakerReflectionBudget, BiliConfig.speakerBassManagementEnabled);
     }
 
     @AfterEach
@@ -52,6 +53,7 @@ class BiliConfigPersistenceTest {
         BiliConfig.speakerReflectionsEnabled = original.speakerReflectionsEnabled();
         BiliConfig.speakerDiffractionEnabled = original.speakerDiffractionEnabled();
         BiliConfig.speakerReverbEnabled = original.speakerReverbEnabled();
+        BiliConfig.speakerLearnedReverbEnabled = original.speakerLearnedReverbEnabled();
         BiliConfig.speakerReflectionBudget = original.speakerReflectionBudget();
         BiliConfig.speakerBassManagementEnabled = original.speakerBassManagementEnabled();
     }
@@ -169,6 +171,22 @@ class BiliConfigPersistenceTest {
         assertFalse(BiliConfig.speakerDiffractionEnabled);
         assertTrue(BiliConfig.speakerReverbEnabled);
         assertTrue(BiliConfig.speakerOcclusionEnabled);
+    }
+
+    @Test
+    void learnedReverbDefaultsOnAndRespectsAnExplicitOptOut() throws Exception {
+        Path settings = temporaryDirectory.resolve("settings.json");
+        var vault = store(temporaryDirectory.resolve("vault"), "machine-a");
+        Files.writeString(settings, "{}");
+        BiliConfig.speakerLearnedReverbEnabled = false;
+        BiliConfig.load(settings, vault, NO_RUNTIME_CREDENTIALS);
+        assertTrue(BiliConfig.speakerLearnedReverbEnabled);
+
+        BiliConfig.speakerLearnedReverbEnabled = false;
+        assertTrue(BiliConfig.save(settings));
+        BiliConfig.speakerLearnedReverbEnabled = true;
+        BiliConfig.load(settings, vault, NO_RUNTIME_CREDENTIALS);
+        assertFalse(BiliConfig.speakerLearnedReverbEnabled);
     }
 
     @Test
@@ -305,6 +323,7 @@ class BiliConfigPersistenceTest {
     private record Snapshot(String sessdata, String webCookie, boolean dolbyEnabled, boolean dolbyJocEnabled,
             int dolbyMaxObjectSources, double stereoCrossfeed, String userAgent, boolean rotateUserAgent,
             boolean speakerOcclusionEnabled, boolean speakerReflectionsEnabled, boolean speakerDiffractionEnabled,
-            boolean speakerReverbEnabled, int speakerReflectionBudget, boolean speakerBassManagementEnabled) {
+            boolean speakerReverbEnabled, boolean speakerLearnedReverbEnabled, int speakerReflectionBudget,
+            boolean speakerBassManagementEnabled) {
     }
 }
